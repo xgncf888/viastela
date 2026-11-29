@@ -38,12 +38,13 @@ test('privacy copy names the stored data, the limits on its use, and the contact
   expect(reauthBeforeDeleteMessage).not.toBe('删除失败，请重试');
 });
 
-test('deletion facts list weight, training, study, the profile, and the same purge window', () => {
+test('deletion facts list weight, training, study, studio sync modules, the profile, and the same purge window', () => {
   const privacy = privacyParagraphs('生活记录').join('\n');
   const deletion = deletionFacts().join('\n');
   expect(deletion).toContain('体重记录');
   expect(deletion).toContain('训练组');
   expect(deletion).toContain('学习记录');
+  expect(deletion).toContain('记账、时间块、目标与心愿记录');
   expect(deletion).toContain('个人资料');
   expect(deletion).toContain('邮箱');
   expect(deletion).toContain('显示名');
