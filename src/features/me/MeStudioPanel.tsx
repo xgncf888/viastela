@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { Platform, Share, TextInput, useWindowDimensions, View } from 'react-native';
 
 import {
@@ -33,6 +33,12 @@ import {
   writeOkrObjectives,
 } from '@/data/life-milestones-okr';
 import {
+  getStudioSyncStatus,
+  subscribeStudioSyncStatus,
+  syncStudioWithCloud,
+} from '@/data/studio-sync';
+import { ensureStudioSyncRegistered } from '@/data/studio-sync-registry';
+import {
   readMasteryGoals,
   readTimeBlocks,
   writeMasteryGoals,
@@ -48,6 +54,8 @@ import { theme } from '@/ui/theme';
 import { showToast } from '@/ui/toast';
 import { useI18n } from '@/ui/use-i18n';
 import { WearableSyncHub } from '@/ui/WearableSyncHub';
+
+ensureStudioSyncRegistered();
 
 export function exportPersonalBackupPayload({
   timeZone,
@@ -107,6 +115,26 @@ export default function MeStudioPanel({
   const { t } = useI18n();
   const [showRestoreBox, setShowRestoreBox] = useState(false);
   const [restoreJsonText, setRestoreJsonText] = useState('');
+  const syncStatus = useSyncExternalStore(
+    subscribeStudioSyncStatus,
+    getStudioSyncStatus,
+    getStudioSyncStatus,
+  );
+
+  const syncStatusText =
+    syncStatus.mode === 'syncing'
+      ? t(
+          `正在云端同步（待传 ${syncStatus.pendingCount} 条）`,
+          `Syncing (${syncStatus.pendingCount} pending)`,
+        )
+      : syncStatus.mode === 'offline-queued'
+        ? t(
+            `离线队列缓存中（待补传 ${syncStatus.pendingCount} 条，联网自动补传）`,
+            `Offline Outbox (${syncStatus.pendingCount} queued)`,
+          )
+        : syncStatus.mode === 'synced'
+          ? t('云端实时同步已就绪（记账 · 时间块 · 心愿 · OKR）', 'Cloud Sync Active (Ledger · Blocks · Wishes · OKRs)')
+          : t('本机离线模式（登录后自动开启多端云同步）', 'Local-Only Mode (Sign in to enable Cloud Sync)');
 
   const pluginManifest = buildCharioteerPluginManifest();
   const hostMode =
@@ -259,6 +287,10 @@ export default function MeStudioPanel({
             {t('全量数据备份与跨端同步（Mac ⇄ 手机）', 'Full Backup & Cross-Device Sync (Mac ⇄ Mobile)')}
           </Text>
           <Field
+            label={t('多端云同步状态', 'Cloud Sync Status')}
+            value={syncStatusText}
+          />
+          <Field
             label={t('全量数据概览', 'Full Data Summary')}
             value={t(
               `体重 ${liveWeights.length} · 训练 ${liveTrainingSets.length} · 学习 ${liveStudyRecords.length}`,
@@ -267,11 +299,23 @@ export default function MeStudioPanel({
           />
           <Text variant="muted">
             {t(
-              '一键导出或复制包含「晨重、训练组数、学习时长、24H时间块、在读书页码、健身小人次数、心愿金库与OKR」的全量 JSON，支持在手机或另一台电脑上一键粘贴恢复。',
-              'Export or copy your complete Sanctuary JSON (weights, workouts, study sessions, 24H time blocks, book progress, wishes & OKRs) and restore on any device in one tap.',
+              '登录账号后，记账、心愿金、时间块与 OKR 会自动跨手机与电脑双向云同步（离线修改自动进队列）；同时仍可导出全量 JSON 备份。',
+              'When signed in, bookkeeping, wish vault, time blocks, and OKRs sync automatically across devices with offline outbox queuing; JSON backup stays available.',
             )}
           </Text>
           <Stack gap="sm">
+            {syncStatus.mode !== 'local' ? (
+              <Button
+                label={t('立即刷新云端同步', 'Sync Cloud Now')}
+                variant="secondary"
+                loading={syncStatus.mode === 'syncing'}
+                onPress={() =>
+                  void syncStudioWithCloud().then(() =>
+                    showToast({ text: t('✓ 已刷新多端云端同步', '✓ Cloud sync refreshed') }),
+                  )
+                }
+              />
+            ) : null}
             <Button
               label={t('导出 JSON 备份', 'Export JSON Backup')}
               variant="secondary"

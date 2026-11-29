@@ -10,6 +10,8 @@ import {
   type RuntimeHostMode,
 } from '@/core/charioteer-plugin';
 import { computeLocalDay, formatMonthDay } from '@/core/local-day';
+import { isLocalOnlySession } from '@/data/auth';
+import { useAuth } from '@/features/auth/AuthProvider';
 import {
   closeRecordSheet,
   getRecordSheetSnapshot,
@@ -37,6 +39,7 @@ import { theme } from '@/ui/theme';
 import { useI18n } from '@/ui/use-i18n';
 
 const LazyStudioShellOverlays = lazy(() => import('./StudioShellOverlays'));
+const LazyStudioSyncBridge = lazy(() => import('./StudioSyncBridge'));
 
 const TABS: readonly {
   id: 'today' | 'assets' | 'trend' | 'timeline' | 'me' | 'ledger' | 'study' | 'browser' | 'fitness';
@@ -222,6 +225,7 @@ function ShellDeletedRecordBanner() {
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const { session } = useAuth();
   const { toggleTheme } = useTheme();
   const { locale, toggleLocale, t } = useI18n();
   const layout = useLayoutClass();
@@ -232,8 +236,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [scopeOpen, setScopeOpen] = useState(false);
   const [studioDrawerOpen, setStudioDrawerOpen] = useState(false);
   const [hostAttached, setHostAttached] = useState(false);
+  const [readySessionUserId, setReadySessionUserId] = useState<string | null>(null);
   const current = armed && armed.route === routeTab ? armed.id : routeTab;
   const activeStudioTab = STUDIO_TABS.find((item) => item.id === current) ?? null;
+  const cloudUserId = session?.userId && !isLocalOnlySession(session) ? session.userId : null;
+  const syncBridgeReady = Boolean(cloudUserId && readySessionUserId === cloudUserId);
+
+  useEffect(() => {
+    if (!cloudUserId) return undefined;
+    const timer = setTimeout(() => {
+      setReadySessionUserId(cloudUserId);
+    }, 280);
+    return () => clearTimeout(timer);
+  }, [cloudUserId]);
 
   const baseManifest = useMemo(
     () =>
@@ -549,6 +564,11 @@ export function AppShell({ children }: { children: ReactNode }) {
       ) : null}
       <RecordSheet />
       <ShellDeletedRecordBanner />
+      {syncBridgeReady ? (
+        <Suspense fallback={null}>
+          <LazyStudioSyncBridge />
+        </Suspense>
+      ) : null}
     </ShellFrame>
   );
 }

@@ -11,6 +11,7 @@ import {
   createPersistedStoreBus,
   type PersistedStoreListener,
 } from './persisted-store';
+import { enqueueStudioMutation, isApplyingRemoteStudioPatch } from './studio-sync';
 
 const BLOCKS_KEY = 'viastela.timeblocks.v1';
 const GOALS_KEY = 'viastela.mastery_goals.v1';
@@ -76,8 +77,21 @@ export function readTimeBlocks(): TimeBlockItem[] {
   return timeBlocksStore.read();
 }
 
+export function applyRemoteTimeBlocks(blocks: readonly TimeBlockItem[]): void {
+  timeBlocksStore.write([...blocks]);
+}
+
+export function resetTimeBlocks(): void {
+  timeBlocksStore.write([]);
+}
+
 export function writeTimeBlocks(blocks: readonly TimeBlockItem[]): void {
   timeBlocksStore.write([...blocks]);
+  if (!isApplyingRemoteStudioPatch()) {
+    for (const block of blocks) {
+      enqueueStudioMutation({ kind: 'upsert_block', block });
+    }
+  }
 }
 
 export function addTimeBlock(input: {
@@ -104,13 +118,15 @@ export function addTimeBlock(input: {
     recordedAt: new Date().toISOString(),
   };
   const next = [...readTimeBlocks(), item];
-  writeTimeBlocks(next);
+  timeBlocksStore.write(next);
+  enqueueStudioMutation({ kind: 'upsert_block', block: item });
   return next;
 }
 
 export function removeTimeBlock(id: string): TimeBlockItem[] {
   const next = readTimeBlocks().filter((b) => b.id !== id);
-  writeTimeBlocks(next);
+  timeBlocksStore.write(next);
+  enqueueStudioMutation({ kind: 'delete_block', id });
   return next;
 }
 
@@ -141,7 +157,8 @@ export function incrementOrAddTimeBlock(input: {
     };
     const next = [...current];
     next[existingIdx] = updated;
-    writeTimeBlocks(next);
+    timeBlocksStore.write(next);
+    enqueueStudioMutation({ kind: 'upsert_block', block: updated });
     return next;
   }
   const now = new Date();
@@ -161,8 +178,21 @@ export function readMasteryGoals(): MasteryGoal[] {
   return masteryGoalsStore.read();
 }
 
+export function applyRemoteMasteryGoals(goals: readonly MasteryGoal[]): void {
+  masteryGoalsStore.write([...goals]);
+}
+
+export function resetMasteryGoals(): void {
+  masteryGoalsStore.write([...CLEAN_MASTERY_GOALS]);
+}
+
 export function writeMasteryGoals(goals: readonly MasteryGoal[]): void {
   masteryGoalsStore.write([...goals]);
+  if (!isApplyingRemoteStudioPatch()) {
+    for (const goal of goals) {
+      enqueueStudioMutation({ kind: 'upsert_goal', goal });
+    }
+  }
 }
 
 export function addMasteryGoal(input: {
@@ -184,13 +214,15 @@ export function addMasteryGoal(input: {
     createdAt: new Date().toISOString(),
   };
   const next = [...readMasteryGoals(), nextGoal];
-  writeMasteryGoals(next);
+  masteryGoalsStore.write(next);
+  enqueueStudioMutation({ kind: 'upsert_goal', goal: nextGoal });
   return next;
 }
 
 export function removeMasteryGoal(id: string): MasteryGoal[] {
   const next = readMasteryGoals().filter((g) => g.id !== id);
-  writeMasteryGoals(next);
+  masteryGoalsStore.write(next);
+  enqueueStudioMutation({ kind: 'delete_goal', id });
   return next;
 }
 

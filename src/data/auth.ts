@@ -24,6 +24,11 @@ export type AuthSession = {
 
 const LEGACY_STANDALONE_DB_KEY = 'viastela.desktop.standalone.db.v1';
 const localModeListeners = new Set<(session: AuthSession | null) => void>();
+const signOutCleanups = new Set<(userId: string | null) => Promise<void>>();
+
+export function registerSignOutCleanup(fn: (userId: string | null) => Promise<void>): void {
+  signOutCleanups.add(fn);
+}
 
 let activeAuthSession: AuthSession | null | undefined;
 
@@ -325,6 +330,7 @@ export async function leaveDeviceSession(userId: string | null, authSignOut: () 
     await authSignOut();
   } finally {
     await clearServiceWorkerRuntimeCache();
+    await Promise.all([...signOutCleanups].map((fn) => fn(userId)));
     if (userId) {
       await clearQuoteCache(userId);
       await clearRecordOutbox(userId);
@@ -347,6 +353,7 @@ export async function leaveLocalMode(): Promise<void> {
 export async function clearLocalModeData(): Promise<void> {
   if (!__DEV__) return;
   await clearLocalDb();
+  await Promise.all([...signOutCleanups].map((fn) => fn(null)));
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem('viastela.local_mode');

@@ -35,6 +35,12 @@ import {
 
 import { getSupabase } from './client';
 import { createPersistedStore, createPersistedStoreBus, type PersistedStoreListener } from './persisted-store';
+import {
+  enqueueCurrentSettingsMutation,
+  enqueueStudioMutation,
+  isApplyingRemoteStudioPatch,
+  isStudioCloudHydrated,
+} from './studio-sync';
 
 const BOOKKEEPING_STORAGE_KEY = 'viastela.bookkeeping.v1';
 
@@ -171,8 +177,20 @@ export function readBookkeepingState(): BookkeepingState {
   return bookkeepingStore.read();
 }
 
-export function writeBookkeepingState(state: BookkeepingState): BookkeepingState {
+export function applyRemoteBookkeepingState(state: BookkeepingState): BookkeepingState {
   return bookkeepingStore.write(state);
+}
+
+export function resetBookkeepingState(): void {
+  bookkeepingStore.write(isJestTestMode() ? DEFAULT_BOOKKEEPING_STATE : CLEAN_RUNTIME_BOOKKEEPING_DEFAULT);
+}
+
+export function writeBookkeepingState(state: BookkeepingState): BookkeepingState {
+  const written = bookkeepingStore.write(state);
+  if (!isApplyingRemoteStudioPatch()) {
+    queueMicrotask(() => enqueueCurrentSettingsMutation());
+  }
+  return written;
 }
 
 /**
@@ -283,9 +301,16 @@ export function ensureRecurringRulesApplied(todayLocalDay: string): {
   materializedCount: number;
 } {
   const cur = readBookkeepingState();
+  if (!isJestTestMode() && isSupabaseConfigured() && !isLocalModeSelected() && !isStudioCloudHydrated()) {
+    return { state: cur, materializedCount: 0 };
+  }
+  const prevIds = new Set(cur.transactions.map((tx) => tx.id));
   const res = materializeDueRecurringRules(cur, todayLocalDay);
   if (res.materializedCount > 0) {
     writeBookkeepingState(res.state);
+    for (const tx of res.state.transactions) {
+      if (!prevIds.has(tx.id)) enqueueStudioMutation({ kind: 'upsert_tx', tx });
+    }
   }
   return res;
 }
@@ -320,7 +345,8 @@ export function addLedgerTransaction(input: {
     ...cur,
     transactions: [added, ...cur.transactions],
   };
-  writeBookkeepingState(next);
+  bookkeepingStore.write(next);
+  enqueueStudioMutation({ kind: 'upsert_tx', tx: added });
   broadcastStateToPartner(next);
   return { state: next, added };
 }
@@ -335,6 +361,7 @@ export function updateLedgerTransaction(
   >,
 ): BookkeepingState {
   const cur = readBookkeepingState();
+  let updatedItem: LedgerTransaction | null = null;
   const nextTx = cur.transactions.map((tx) => {
     if (tx.id !== id) return tx;
     const nextAmount =
@@ -343,18 +370,20 @@ export function updateLedgerTransaction(
         : tx.amountCny;
     const nextNote =
       typeof patch.note === 'string' ? patch.note.trim() || tx.note : tx.note;
-    return {
+    updatedItem = {
       ...tx,
       ...patch,
       amountCny: nextAmount,
       note: nextNote,
     };
+    return updatedItem;
   });
   const next: BookkeepingState = {
     ...cur,
     transactions: nextTx,
   };
-  writeBookkeepingState(next);
+  bookkeepingStore.write(next);
+  if (updatedItem) enqueueStudioMutation({ kind: 'upsert_tx', tx: updatedItem });
   broadcastStateToPartner(next);
   return next;
 }
@@ -365,7 +394,9 @@ export function removeLedgerTransaction(id: string): BookkeepingState {
     ...cur,
     transactions: cur.transactions.filter((tx) => tx.id !== id),
   };
-  return writeBookkeepingState(next);
+  const written = bookkeepingStore.write(next);
+  enqueueStudioMutation({ kind: 'delete_tx', id });
+  return written;
 }
 
 export function updateAccountInitialBalance(
@@ -581,6 +612,7 @@ export function simulatePartnerLiveSyncEvent(todayLocalDay: string): {
     chatMessages: [...(cur.chatMessages ?? [...DEFAULT_COUPLE_CHAT_MESSAGES]), addedChat],
   };
   writeBookkeepingState(next);
+  enqueueStudioMutation({ kind: 'upsert_tx', tx: addedTx });
   broadcastStateToPartner(next);
   return { state: next, addedTx, addedChat };
 }
@@ -772,8 +804,12 @@ export function importPartnerBookkeepingJson(rawJson: string): {
     sanctuary?: { bookkeeping?: Partial<BookkeepingState> };
   };
   const incoming = parsed.sanctuary?.bookkeeping ?? parsed;
+  const prevIds = new Set(cur.transactions.map((tx) => tx.id));
   const { merged, addedTxCount, addedChatCount } = mergePartnerBookkeepingState(cur, incoming);
   writeBookkeepingState(merged);
+  for (const tx of merged.transactions) {
+    if (!prevIds.has(tx.id)) enqueueStudioMutation({ kind: 'upsert_tx', tx });
+  }
   return { state: merged, addedTxCount, addedChatCount };
 }
 
@@ -809,6 +845,9 @@ export function importBatchCsvTransactions(
     transactions: [...addedList, ...cur.transactions],
   };
   writeBookkeepingState(next);
+  for (const tx of addedList) {
+    enqueueStudioMutation({ kind: 'upsert_tx', tx });
+  }
   broadcastStateToPartner(next);
   return { state: next, importedCount: addedList.length };
 }

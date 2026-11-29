@@ -1,0 +1,900 @@
+import { isSupabaseConfigured } from '@/config/env';
+import type {
+  BookkeepingState,
+  CoupleChatMessage,
+  CoupleTeamProfile,
+  LedgerAccountId,
+  LedgerBook,
+  LedgerCategoryId,
+  LedgerEntryKind,
+  LedgerOwnerId,
+  LedgerTransaction,
+  QuickLedgerPreset,
+  RecurringLedgerRule,
+  WealthPlanConfig,
+} from '@/core/bookkeeping';
+import type { PledgeVaultState, SanctuaryStageState, TimeCapsuleItem } from '@/core/life-gamification';
+import type {
+  HabitItem,
+  LifeMilestone,
+  MilestoneCategory,
+  OkrCategory,
+  OkrKeyResult,
+  OkrObjective,
+} from '@/core/life-milestones-okr';
+import {
+  coalesceStudioOutboxOp,
+  overlayOutboxItems,
+  parseStudioOutboxJson,
+  type StudioLedgerSettingsPayload,
+  type StudioOutboxOp,
+} from '@/core/studio-outbox';
+import type { MasteryGoal, TimeBlockCategory, TimeBlockItem } from '@/core/time-block-tracker';
+
+import { getAuthenticatedRemoteSession, isLocalModeSelected, isLocalOnlySession } from './auth';
+import { getSupabase } from './client';
+import type { Json } from './database.types';
+import { liveRows } from './live-rows';
+import { localStore } from './local-store';
+import { createPersistedStoreBus, type PersistedStoreListener } from './persisted-store';
+
+export type StudioSyncStatus = {
+  mode: 'local' | 'synced' | 'syncing' | 'offline-queued';
+  pendingCount: number;
+  lastSyncedAt: string | null;
+};
+
+export type StudioSyncDriver = {
+  isConfigured: () => boolean;
+  isLocalMode: () => boolean;
+  getSession: () => Promise<{ userId: string; email?: string | null } | null>;
+  getClient: () => ReturnType<typeof getSupabase>;
+};
+
+let testDriver: StudioSyncDriver | null = null;
+
+export function setStudioSyncDriverForTests(driver: StudioSyncDriver | null): void {
+  testDriver = driver;
+}
+
+function activeDriver(): StudioSyncDriver {
+  if (testDriver) return testDriver;
+  return {
+    isConfigured: isSupabaseConfigured,
+    isLocalMode: isLocalModeSelected,
+    getSession: async () => {
+      const session = await getAuthenticatedRemoteSession();
+      if (!session || isLocalOnlySession(session)) return null;
+      return session;
+    },
+    getClient: getSupabase,
+  };
+}
+
+const OUTBOX_PREFIX = 'viastela.studio-outbox.v1.';
+const OWNER_KEY = 'viastela.studio-owner.v1';
+
+const statusBus = createPersistedStoreBus();
+let currentStatus: StudioSyncStatus = {
+  mode: 'local',
+  pendingCount: 0,
+  lastSyncedAt: null,
+};
+
+let applyingRemotePatch = false;
+let syncInFlight: Promise<void> | null = null;
+let outboxChain: Promise<void> = Promise.resolve();
+let hydratedUserId: string | null = null;
+
+export function isStudioCloudHydrated(): boolean {
+  return hydratedUserId !== null;
+}
+
+export async function waitForPendingStudioSync(): Promise<void> {
+  await outboxChain;
+  if (syncInFlight) {
+    await syncInFlight;
+  }
+}
+
+type StudioStateAccessors = {
+  readBookkeeping: () => BookkeepingState;
+  applyBookkeeping: (next: BookkeepingState) => void;
+  resetBookkeeping: () => void;
+  readPledgeVault: () => PledgeVaultState;
+  applyPledgeVault: (next: PledgeVaultState) => void;
+  resetPledgeVault: () => void;
+  readSanctuaryStage: () => SanctuaryStageState;
+  applySanctuaryStage: (next: SanctuaryStageState) => void;
+  resetSanctuaryStage: () => void;
+  readTimeCapsules: () => TimeCapsuleItem[];
+  applyTimeCapsules: (next: TimeCapsuleItem[]) => void;
+  resetTimeCapsules: () => void;
+  readTimeBlocks: () => TimeBlockItem[];
+  applyTimeBlocks: (next: TimeBlockItem[]) => void;
+  resetTimeBlocks: () => void;
+  readMasteryGoals: () => MasteryGoal[];
+  applyMasteryGoals: (next: MasteryGoal[]) => void;
+  resetMasteryGoals: () => void;
+  readMilestones: () => LifeMilestone[];
+  applyMilestones: (next: LifeMilestone[]) => void;
+  resetMilestones: () => void;
+  readOkrs: () => OkrObjective[];
+  applyOkrs: (next: OkrObjective[]) => void;
+  resetOkrs: () => void;
+  readHabits: () => HabitItem[];
+  applyHabits: (next: HabitItem[]) => void;
+  resetHabits: () => void;
+};
+
+let registeredAccessors: StudioStateAccessors | null = null;
+
+export function registerStudioStateAccessors(accessors: StudioStateAccessors): void {
+  registeredAccessors = accessors;
+}
+
+export function isApplyingRemoteStudioPatch(): boolean {
+  return applyingRemotePatch;
+}
+
+function updateStatus(patch: Partial<StudioSyncStatus>): void {
+  currentStatus = { ...currentStatus, ...patch };
+  statusBus.emit();
+}
+
+export function getStudioSyncStatus(): StudioSyncStatus {
+  return currentStatus;
+}
+
+export function subscribeStudioSyncStatus(listener: PersistedStoreListener): () => void {
+  return statusBus.subscribe(listener);
+}
+
+function outboxKey(userId: string): string {
+  return `${OUTBOX_PREFIX}${userId}`;
+}
+
+export async function readStudioOutbox(userId: string): Promise<StudioOutboxOp[]> {
+  if (!userId.trim()) return [];
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const syncRaw = localStorage.getItem(outboxKey(userId));
+      if (syncRaw !== null) return parseStudioOutboxJson(syncRaw);
+    }
+    const store = await localStore();
+    return parseStudioOutboxJson(await store.getItem(outboxKey(userId)));
+  } catch {
+    return [];
+  }
+}
+
+async function writeStudioOutbox(userId: string, ops: readonly StudioOutboxOp[]): Promise<void> {
+  if (!userId.trim()) return;
+  const serialized = JSON.stringify(ops);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (ops.length === 0) localStorage.removeItem(outboxKey(userId));
+      else localStorage.setItem(outboxKey(userId), serialized);
+    }
+  } catch {
+    // Ignore sync storage quota errors
+  }
+  try {
+    const store = await localStore();
+    if (ops.length === 0) await store.removeItem(outboxKey(userId));
+    else await store.setItem(outboxKey(userId), serialized);
+  } catch {
+    // Ignore async storage errors
+  }
+}
+
+function readStoredOwner(): string | null {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      return localStorage.getItem(OWNER_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+  return null;
+}
+
+async function writeStoredOwner(userId: string | null): Promise<void> {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (userId) localStorage.setItem(OWNER_KEY, userId);
+      else localStorage.removeItem(OWNER_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+  try {
+    const store = await localStore();
+    if (userId) await store.setItem(OWNER_KEY, userId);
+    else await store.removeItem(OWNER_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+function resetAllLocalStudioStores(): void {
+  if (!registeredAccessors) return;
+  applyingRemotePatch = true;
+  try {
+    registeredAccessors.resetBookkeeping();
+    registeredAccessors.resetPledgeVault();
+    registeredAccessors.resetSanctuaryStage();
+    registeredAccessors.resetTimeCapsules();
+    registeredAccessors.resetTimeBlocks();
+    registeredAccessors.resetMasteryGoals();
+    registeredAccessors.resetMilestones();
+    registeredAccessors.resetOkrs();
+    registeredAccessors.resetHabits();
+  } finally {
+    applyingRemotePatch = false;
+  }
+}
+
+export function buildCurrentSettingsPayload(): StudioLedgerSettingsPayload | null {
+  if (!registeredAccessors) return null;
+  const bk = registeredAccessors.readBookkeeping();
+  return {
+    monthlyBudgetCny: bk.monthlyBudgetCny,
+    currencySymbol: bk.currencySymbol,
+    ledgerBooks: bk.ledgerBooks ?? [],
+    recurringRules: bk.recurringRules,
+    wealthPlan: bk.wealthPlan,
+    coupleProfile: bk.coupleProfile,
+    quickPresets: bk.quickPresets ?? [],
+    accountInitialBalances: bk.accountInitialBalances ?? {},
+    chatMessages: bk.chatMessages ?? [],
+    pledgeVault: registeredAccessors.readPledgeVault(),
+    sanctuaryStage: registeredAccessors.readSanctuaryStage(),
+    timeCapsules: registeredAccessors.readTimeCapsules(),
+  };
+}
+
+/**
+ * Enqueues a Studio mutation for the active remote user (if signed into cloud)
+ * and flushes serialized in the background. Safe no-op in local mode or unrelated Jest tests.
+ */
+export function enqueueStudioMutation(op: StudioOutboxOp): void {
+  if (applyingRemotePatch) return;
+  if (
+    !testDriver &&
+    typeof process !== 'undefined' &&
+    Boolean(process.env?.JEST_WORKER_ID)
+  ) {
+    return;
+  }
+  const drv = activeDriver();
+  if (!drv.isConfigured() || drv.isLocalMode()) return;
+
+  outboxChain = outboxChain
+    .then(async () => {
+      const session = await drv.getSession();
+      if (!session) {
+        updateStatus({ mode: 'local', pendingCount: 0 });
+        return;
+      }
+      const existing = await readStudioOutbox(session.userId);
+      const nextQueue = coalesceStudioOutboxOp(existing, op);
+      await writeStudioOutbox(session.userId, nextQueue);
+      updateStatus({ mode: 'syncing', pendingCount: nextQueue.length });
+      await flushStudioOutboxInternal(session.userId);
+    })
+    .catch(() => {
+      // Ignore unexpected background queue error; item stays persisted in outbox
+    });
+}
+
+export function enqueueCurrentSettingsMutation(): void {
+  if (applyingRemotePatch) return;
+  const settings = buildCurrentSettingsPayload();
+  if (!settings) return;
+  enqueueStudioMutation({ kind: 'upsert_settings', settings });
+}
+
+function isAlreadyDeletedConstraintError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return error.code === 'P0001' || Boolean(error.message && error.message.includes('record deleted'));
+}
+
+async function executeSingleOutboxOp(userId: string, op: StudioOutboxOp): Promise<boolean> {
+  const sb = activeDriver().getClient();
+  try {
+    switch (op.kind) {
+      case 'upsert_tx': {
+        const { tx } = op;
+        const { error } = await sb.from('ledger_transactions').upsert(
+          {
+            user_id: userId,
+            id: tx.id,
+            kind: tx.kind,
+            amount_cny: tx.amountCny,
+            category_id: tx.categoryId,
+            account_id: tx.accountId,
+            to_account_id: tx.toAccountId ?? null,
+            note: tx.note,
+            local_day: tx.localDay,
+            owner: tx.owner ?? 'me',
+            ledger_id: tx.ledgerId ?? 'ledger-daily',
+            recurring_rule_id: tx.recurringRuleId ?? null,
+            created_at: tx.createdAt,
+            deleted_at: null,
+          },
+          { onConflict: 'user_id,id' },
+        );
+        return !error || isAlreadyDeletedConstraintError(error);
+      }
+      case 'delete_tx': {
+        const { error } = await sb
+          .from('ledger_transactions')
+          .update({ deleted_at: new Date().toISOString() })
+          .eq('user_id', userId)
+          .eq('id', op.id);
+        return !error || isAlreadyDeletedConstraintError(error);
+      }
+      case 'upsert_settings': {
+        const { settings } = op;
+        const { error } = await sb.from('ledger_settings').upsert(
+          {
+            user_id: userId,
+            monthly_budget_cny: Math.max(100, settings.monthlyBudgetCny || 6000),
+            currency_symbol: settings.currencySymbol || '¥',
+            ledger_books: settings.ledgerBooks as unknown as Json,
+            recurring_rules: settings.recurringRules as unknown as Json,
+            wealth_plan: settings.wealthPlan as unknown as Json,
+            couple_profile: settings.coupleProfile as unknown as Json,
+            quick_presets: settings.quickPresets as unknown as Json,
+            account_initial_balances: settings.accountInitialBalances as unknown as Json,
+            chat_messages: settings.chatMessages.slice(-60) as unknown as Json,
+            pledge_vault: settings.pledgeVault as unknown as Json,
+            sanctuary_stage: settings.sanctuaryStage as unknown as Json,
+            time_capsules: settings.timeCapsules as unknown as Json,
+          },
+          { onConflict: 'user_id' },
+        );
+        return !error;
+      }
+      case 'upsert_block': {
+        const { block } = op;
+        const { error } = await sb.from('time_blocks').upsert(
+          {
+            user_id: userId,
+            id: block.id,
+            local_day: block.localDay,
+            start_minute: block.startMinute,
+            end_minute: block.endMinute,
+            duration_minutes: block.durationMinutes,
+            category: block.category,
+            title: block.title,
+            goal_id: block.goalId,
+            note: block.note,
+            recorded_at: block.recordedAt,
+            deleted_at: null,
+          },
+          { onConflict: 'user_id,id' },
+        );
+        return !error || isAlreadyDeletedConstraintError(error);
+      }
+      case 'delete_block': {
+        const { error } = await sb
+          .from('time_blocks')
+          .update({ deleted_at: new Date().toISOString() })
+          .eq('user_id', userId)
+          .eq('id', op.id);
+        return !error || isAlreadyDeletedConstraintError(error);
+      }
+      case 'upsert_goal': {
+        const { goal } = op;
+        const { error } = await sb.from('mastery_goals').upsert(
+          {
+            user_id: userId,
+            id: goal.id,
+            title: goal.title,
+            category: goal.category,
+            target_hours: goal.targetHours,
+            daily_target_minutes: goal.dailyTargetMinutes,
+            prior_hours: goal.priorHours,
+            created_at: goal.createdAt,
+            deleted_at: null,
+          },
+          { onConflict: 'user_id,id' },
+        );
+        return !error || isAlreadyDeletedConstraintError(error);
+      }
+      case 'delete_goal': {
+        const { error } = await sb
+          .from('mastery_goals')
+          .update({ deleted_at: new Date().toISOString() })
+          .eq('user_id', userId)
+          .eq('id', op.id);
+        return !error || isAlreadyDeletedConstraintError(error);
+      }
+      case 'upsert_milestone': {
+        const { milestone } = op;
+        const { error } = await sb.from('life_milestones').upsert(
+          {
+            user_id: userId,
+            id: milestone.id,
+            title: milestone.title,
+            target_date: milestone.targetDate,
+            category: milestone.category,
+            recurring_annual: milestone.recurringAnnual,
+            prep_note: milestone.prepNote,
+            created_at: milestone.createdAt,
+            deleted_at: null,
+          },
+          { onConflict: 'user_id,id' },
+        );
+        return !error || isAlreadyDeletedConstraintError(error);
+      }
+      case 'delete_milestone': {
+        const { error } = await sb
+          .from('life_milestones')
+          .update({ deleted_at: new Date().toISOString() })
+          .eq('user_id', userId)
+          .eq('id', op.id);
+        return !error || isAlreadyDeletedConstraintError(error);
+      }
+      case 'upsert_okr': {
+        const { objective } = op;
+        const { error } = await sb.from('okr_objectives').upsert(
+          {
+            user_id: userId,
+            id: objective.id,
+            period: objective.period,
+            title: objective.title,
+            category: objective.category,
+            confidence: objective.confidence,
+            key_results: objective.keyResults as unknown as Json,
+            created_at: objective.createdAt,
+            deleted_at: null,
+          },
+          { onConflict: 'user_id,id' },
+        );
+        return !error || isAlreadyDeletedConstraintError(error);
+      }
+      case 'delete_okr': {
+        const { error } = await sb
+          .from('okr_objectives')
+          .update({ deleted_at: new Date().toISOString() })
+          .eq('user_id', userId)
+          .eq('id', op.id);
+        return !error || isAlreadyDeletedConstraintError(error);
+      }
+      case 'upsert_habit': {
+        const { habit } = op;
+        const { error } = await sb.from('habit_checkins').upsert(
+          {
+            user_id: userId,
+            id: habit.id,
+            title: habit.title,
+            category: habit.category,
+            weekly_target_days: habit.weeklyTargetDays,
+            completed_days: habit.completedDays,
+            deleted_at: null,
+          },
+          { onConflict: 'user_id,id' },
+        );
+        return !error || isAlreadyDeletedConstraintError(error);
+      }
+    }
+  } catch {
+    return false;
+  }
+}
+
+async function flushStudioOutboxInternal(userId: string): Promise<StudioOutboxOp[]> {
+  const queue = await readStudioOutbox(userId);
+  if (queue.length === 0) {
+    updateStatus({ mode: 'synced', pendingCount: 0, lastSyncedAt: new Date().toISOString() });
+    return [];
+  }
+  const remaining: StudioOutboxOp[] = [];
+  for (const op of queue) {
+    const ok = await executeSingleOutboxOp(userId, op);
+    if (!ok) {
+      remaining.push(op);
+    }
+  }
+  await writeStudioOutbox(userId, remaining);
+  updateStatus({
+    mode: remaining.length === 0 ? 'synced' : 'offline-queued',
+    pendingCount: remaining.length,
+    lastSyncedAt: remaining.length === 0 ? new Date().toISOString() : currentStatus.lastSyncedAt,
+  });
+  return remaining;
+}
+
+export async function flushStudioOutbox(userId: string): Promise<StudioOutboxOp[]> {
+  let result: StudioOutboxOp[] = [];
+  outboxChain = outboxChain.then(async () => {
+    result = await flushStudioOutboxInternal(userId);
+  });
+  await outboxChain;
+  return result;
+}
+
+/**
+ * Full bidirectional cloud sync for all Studio modules (bookkeeping, wish vault,
+ * time blocks, mastery goals, life milestones, OKRs, and daily habits).
+ */
+export async function syncStudioWithCloud(): Promise<void> {
+  const drv = activeDriver();
+  if (!registeredAccessors || !drv.isConfigured() || drv.isLocalMode()) {
+    updateStatus({ mode: 'local', pendingCount: 0 });
+    return;
+  }
+  if (syncInFlight) return syncInFlight;
+
+  syncInFlight = (async () => {
+    try {
+      const session = await drv.getSession();
+      if (!session) {
+        updateStatus({ mode: 'local', pendingCount: 0 });
+        return;
+      }
+
+      const previousOwner = readStoredOwner();
+      if (previousOwner && previousOwner !== session.userId) {
+        hydratedUserId = null;
+        resetAllLocalStudioStores();
+      }
+      await writeStoredOwner(session.userId);
+
+      const pendingBefore = await readStudioOutbox(session.userId);
+      updateStatus({ mode: 'syncing', pendingCount: pendingBefore.length });
+
+      const remainingOps = await flushStudioOutbox(session.userId);
+      const sb = drv.getClient();
+
+      const [txRes, settingsRes, blocksRes, goalsRes, msRes, okrRes, habitsRes] = await Promise.all([
+        liveRows(sb.from('ledger_transactions').select('*'))
+          .order('local_day', { ascending: false })
+          .order('created_at', { ascending: false }),
+        sb.from('ledger_settings').select('*').eq('user_id', session.userId).limit(1),
+        liveRows(sb.from('time_blocks').select('*'))
+          .order('local_day', { ascending: false })
+          .order('start_minute', { ascending: true }),
+        liveRows(sb.from('mastery_goals').select('*')),
+        liveRows(sb.from('life_milestones').select('*')),
+        liveRows(sb.from('okr_objectives').select('*')),
+        liveRows(sb.from('habit_checkins').select('*')),
+      ]);
+
+      // Guard against mocked non-array responses in unrelated E2E tests
+      if (
+        txRes.error ||
+        blocksRes.error ||
+        !Array.isArray(txRes.data) ||
+        !Array.isArray(blocksRes.data) ||
+        !Array.isArray(goalsRes.data) ||
+        !Array.isArray(msRes.data) ||
+        !Array.isArray(okrRes.data) ||
+        !Array.isArray(habitsRes.data)
+      ) {
+        const currentRemaining = await readStudioOutbox(session.userId);
+        updateStatus({
+          mode: currentRemaining.length > 0 ? 'offline-queued' : 'synced',
+          pendingCount: currentRemaining.length,
+        });
+        return;
+      }
+
+      const remoteTxs: LedgerTransaction[] = txRes.data.map((row) => ({
+        id: row.id,
+        kind: row.kind as LedgerEntryKind,
+        amountCny: Number(row.amount_cny),
+        categoryId: row.category_id as LedgerCategoryId,
+        accountId: row.account_id as LedgerAccountId,
+        toAccountId: (row.to_account_id ?? undefined) as LedgerAccountId | undefined,
+        note: row.note,
+        localDay: row.local_day,
+        createdAt: row.created_at,
+        owner: (row.owner || 'me') as LedgerOwnerId,
+        ledgerId: row.ledger_id || 'ledger-daily',
+        recurringRuleId: row.recurring_rule_id ?? undefined,
+      }));
+
+      const remoteBlocks: TimeBlockItem[] = blocksRes.data.map((row) => ({
+        id: row.id,
+        localDay: row.local_day,
+        startMinute: row.start_minute,
+        endMinute: row.end_minute,
+        durationMinutes: row.duration_minutes,
+        category: row.category as TimeBlockCategory,
+        title: row.title,
+        goalId: row.goal_id,
+        note: row.note,
+        recordedAt: row.recorded_at,
+      }));
+
+      const remoteGoals: MasteryGoal[] = goalsRes.data.map((row) => ({
+        id: row.id,
+        title: row.title,
+        category: row.category as TimeBlockCategory,
+        targetHours: Number(row.target_hours),
+        dailyTargetMinutes: row.daily_target_minutes,
+        priorHours: Number(row.prior_hours),
+        createdAt: row.created_at,
+      }));
+
+      const remoteMilestones: LifeMilestone[] = msRes.data.map((row) => ({
+        id: row.id,
+        title: row.title,
+        targetDate: row.target_date,
+        category: row.category as MilestoneCategory,
+        recurringAnnual: row.recurring_annual,
+        prepNote: row.prep_note,
+        createdAt: row.created_at,
+      }));
+
+      const remoteOkrs: OkrObjective[] = okrRes.data.map((row) => ({
+        id: row.id,
+        period: row.period,
+        title: row.title,
+        category: row.category as OkrCategory,
+        confidence: row.confidence,
+        keyResults: Array.isArray(row.key_results) ? (row.key_results as unknown as OkrKeyResult[]) : [],
+        createdAt: row.created_at,
+      }));
+
+      const remoteHabits: HabitItem[] = habitsRes.data.map((row) => ({
+        id: row.id,
+        title: row.title,
+        category: row.category as OkrCategory,
+        weeklyTargetDays: row.weekly_target_days,
+        completedDays: Array.isArray(row.completed_days) ? row.completed_days : [],
+      }));
+
+      const rawSettings = Array.isArray(settingsRes.data) ? settingsRes.data[0] : settingsRes.data;
+      const remoteSettingsRow =
+        rawSettings && typeof rawSettings === 'object' && typeof rawSettings.user_id === 'string'
+          ? rawSettings
+          : null;
+
+      // First-time cloud seed: if the user's cloud tables are empty and this device already has
+      // user-entered Studio data from before cloud sync, upload it once instead of wiping it.
+      const cloudEmpty =
+        remoteTxs.length === 0 &&
+        !remoteSettingsRow &&
+        remoteBlocks.length === 0 &&
+        remoteGoals.length === 0 &&
+        remoteMilestones.length === 0 &&
+        remoteOkrs.length === 0 &&
+        remoteHabits.length === 0;
+
+      const localBk = registeredAccessors.readBookkeeping();
+      const localBlocks = registeredAccessors.readTimeBlocks();
+      const localVault = registeredAccessors.readPledgeVault();
+
+      if (
+        cloudEmpty &&
+        (!previousOwner || previousOwner === session.userId) &&
+        (localBk.transactions.length > 0 || localBlocks.length > 0 || localVault.ledger.length > 0)
+      ) {
+        const seedOps: StudioOutboxOp[] = [
+          ...localBk.transactions.map((tx): StudioOutboxOp => ({ kind: 'upsert_tx', tx })),
+          ...localBlocks.map((block): StudioOutboxOp => ({ kind: 'upsert_block', block })),
+        ];
+        const settingsPayload = buildCurrentSettingsPayload();
+        if (settingsPayload) {
+          seedOps.push({ kind: 'upsert_settings', settings: settingsPayload });
+        }
+        await writeStudioOutbox(session.userId, [...remainingOps, ...seedOps]);
+        await flushStudioOutbox(session.userId);
+        hydratedUserId = session.userId;
+        return;
+      }
+
+      // Overlay any remaining offline outbox mutations on top of fetched remote state
+      const txUpserts = remainingOps
+        .filter((op): op is Extract<StudioOutboxOp, { kind: 'upsert_tx' }> => op.kind === 'upsert_tx')
+        .map((op) => op.tx);
+      const txDeletes = new Set(
+        remainingOps
+          .filter((op): op is Extract<StudioOutboxOp, { kind: 'delete_tx' }> => op.kind === 'delete_tx')
+          .map((op) => op.id),
+      );
+      const mergedTxs = overlayOutboxItems(remoteTxs, txUpserts, txDeletes, (a, b) =>
+        b.localDay.localeCompare(a.localDay) || b.createdAt.localeCompare(a.createdAt),
+      );
+
+      const blockUpserts = remainingOps
+        .filter((op): op is Extract<StudioOutboxOp, { kind: 'upsert_block' }> => op.kind === 'upsert_block')
+        .map((op) => op.block);
+      const blockDeletes = new Set(
+        remainingOps
+          .filter((op): op is Extract<StudioOutboxOp, { kind: 'delete_block' }> => op.kind === 'delete_block')
+          .map((op) => op.id),
+      );
+      const mergedBlocks = overlayOutboxItems(remoteBlocks, blockUpserts, blockDeletes, (a, b) =>
+        a.startMinute - b.startMinute,
+      );
+
+      const pendingSettings = remainingOps.find(
+        (op): op is Extract<StudioOutboxOp, { kind: 'upsert_settings' }> => op.kind === 'upsert_settings',
+      )?.settings;
+
+      applyingRemotePatch = true;
+      try {
+        const curBk = registeredAccessors.readBookkeeping();
+        if (pendingSettings) {
+          registeredAccessors.applyBookkeeping({
+            ...curBk,
+            monthlyBudgetCny: pendingSettings.monthlyBudgetCny,
+            currencySymbol: pendingSettings.currencySymbol,
+            ledgerBooks: pendingSettings.ledgerBooks,
+            recurringRules: pendingSettings.recurringRules,
+            wealthPlan: pendingSettings.wealthPlan,
+            coupleProfile: pendingSettings.coupleProfile,
+            quickPresets: pendingSettings.quickPresets,
+            accountInitialBalances: pendingSettings.accountInitialBalances,
+            chatMessages: pendingSettings.chatMessages,
+            transactions: mergedTxs,
+          });
+          registeredAccessors.applyPledgeVault(pendingSettings.pledgeVault);
+          registeredAccessors.applySanctuaryStage(pendingSettings.sanctuaryStage);
+          registeredAccessors.applyTimeCapsules(pendingSettings.timeCapsules);
+        } else if (remoteSettingsRow) {
+          registeredAccessors.applyBookkeeping({
+            monthlyBudgetCny: Number(remoteSettingsRow.monthly_budget_cny) || curBk.monthlyBudgetCny,
+            currencySymbol: remoteSettingsRow.currency_symbol || curBk.currencySymbol,
+            ledgerBooks:
+              Array.isArray(remoteSettingsRow.ledger_books) && remoteSettingsRow.ledger_books.length > 0
+                ? (remoteSettingsRow.ledger_books as unknown as LedgerBook[])
+                : curBk.ledgerBooks,
+            recurringRules:
+              Array.isArray(remoteSettingsRow.recurring_rules) && remoteSettingsRow.recurring_rules.length > 0
+                ? (remoteSettingsRow.recurring_rules as unknown as RecurringLedgerRule[])
+                : curBk.recurringRules,
+            wealthPlan:
+              remoteSettingsRow.wealth_plan && typeof remoteSettingsRow.wealth_plan === 'object'
+                ? ({ ...curBk.wealthPlan, ...(remoteSettingsRow.wealth_plan as unknown as Partial<WealthPlanConfig>) })
+                : curBk.wealthPlan,
+            coupleProfile:
+              remoteSettingsRow.couple_profile && typeof remoteSettingsRow.couple_profile === 'object'
+                ? ({ ...curBk.coupleProfile, ...(remoteSettingsRow.couple_profile as unknown as Partial<CoupleTeamProfile>) })
+                : curBk.coupleProfile,
+            quickPresets:
+              Array.isArray(remoteSettingsRow.quick_presets) && remoteSettingsRow.quick_presets.length > 0
+                ? (remoteSettingsRow.quick_presets as unknown as QuickLedgerPreset[])
+                : curBk.quickPresets,
+            accountInitialBalances:
+              remoteSettingsRow.account_initial_balances && typeof remoteSettingsRow.account_initial_balances === 'object'
+                ? (remoteSettingsRow.account_initial_balances as unknown as Partial<Record<LedgerAccountId, number>>)
+                : curBk.accountInitialBalances,
+            chatMessages: Array.isArray(remoteSettingsRow.chat_messages)
+              ? (remoteSettingsRow.chat_messages as unknown as CoupleChatMessage[])
+              : curBk.chatMessages,
+            transactions: mergedTxs,
+          });
+          if (
+            remoteSettingsRow.pledge_vault &&
+            typeof remoteSettingsRow.pledge_vault === 'object' &&
+            Object.keys(remoteSettingsRow.pledge_vault as object).length > 0
+          ) {
+            registeredAccessors.applyPledgeVault(
+              remoteSettingsRow.pledge_vault as unknown as PledgeVaultState,
+            );
+          }
+          if (
+            remoteSettingsRow.sanctuary_stage &&
+            typeof remoteSettingsRow.sanctuary_stage === 'object' &&
+            Object.keys(remoteSettingsRow.sanctuary_stage as object).length > 0
+          ) {
+            registeredAccessors.applySanctuaryStage(
+              remoteSettingsRow.sanctuary_stage as unknown as SanctuaryStageState,
+            );
+          }
+          if (Array.isArray(remoteSettingsRow.time_capsules) && remoteSettingsRow.time_capsules.length > 0) {
+            registeredAccessors.applyTimeCapsules(
+              remoteSettingsRow.time_capsules as unknown as TimeCapsuleItem[],
+            );
+          }
+        } else {
+          registeredAccessors.applyBookkeeping({
+            ...curBk,
+            transactions: mergedTxs,
+          });
+        }
+
+        registeredAccessors.applyTimeBlocks(mergedBlocks);
+
+        const goalUpserts = remainingOps
+          .filter((op): op is Extract<StudioOutboxOp, { kind: 'upsert_goal' }> => op.kind === 'upsert_goal')
+          .map((op) => op.goal);
+        const goalDeletes = new Set(
+          remainingOps
+            .filter((op): op is Extract<StudioOutboxOp, { kind: 'delete_goal' }> => op.kind === 'delete_goal')
+            .map((op) => op.id),
+        );
+        if (remoteGoals.length > 0 || goalUpserts.length > 0 || goalDeletes.size > 0) {
+          const baseGoals = remoteGoals.length > 0 ? remoteGoals : registeredAccessors.readMasteryGoals();
+          registeredAccessors.applyMasteryGoals(overlayOutboxItems(baseGoals, goalUpserts, goalDeletes));
+        }
+
+        const msUpserts = remainingOps
+          .filter((op): op is Extract<StudioOutboxOp, { kind: 'upsert_milestone' }> => op.kind === 'upsert_milestone')
+          .map((op) => op.milestone);
+        const msDeletes = new Set(
+          remainingOps
+            .filter((op): op is Extract<StudioOutboxOp, { kind: 'delete_milestone' }> => op.kind === 'delete_milestone')
+            .map((op) => op.id),
+        );
+        if (remoteMilestones.length > 0 || msUpserts.length > 0 || msDeletes.size > 0) {
+          const baseMs = remoteMilestones.length > 0 ? remoteMilestones : registeredAccessors.readMilestones();
+          registeredAccessors.applyMilestones(overlayOutboxItems(baseMs, msUpserts, msDeletes));
+        }
+
+        const okrUpserts = remainingOps
+          .filter((op): op is Extract<StudioOutboxOp, { kind: 'upsert_okr' }> => op.kind === 'upsert_okr')
+          .map((op) => op.objective);
+        const okrDeletes = new Set(
+          remainingOps
+            .filter((op): op is Extract<StudioOutboxOp, { kind: 'delete_okr' }> => op.kind === 'delete_okr')
+            .map((op) => op.id),
+        );
+        if (remoteOkrs.length > 0 || okrUpserts.length > 0 || okrDeletes.size > 0) {
+          const baseOkrs = remoteOkrs.length > 0 ? remoteOkrs : registeredAccessors.readOkrs();
+          registeredAccessors.applyOkrs(overlayOutboxItems(baseOkrs, okrUpserts, okrDeletes));
+        }
+
+        const habitUpserts = remainingOps
+          .filter((op): op is Extract<StudioOutboxOp, { kind: 'upsert_habit' }> => op.kind === 'upsert_habit')
+          .map((op) => op.habit);
+        if (remoteHabits.length > 0 || habitUpserts.length > 0) {
+          const baseHabits = remoteHabits.length > 0 ? remoteHabits : registeredAccessors.readHabits();
+          registeredAccessors.applyHabits(overlayOutboxItems(baseHabits, habitUpserts, new Set()));
+        }
+      } finally {
+        applyingRemotePatch = false;
+      }
+
+      hydratedUserId = session.userId;
+      updateStatus({
+        mode: remainingOps.length > 0 ? 'offline-queued' : 'synced',
+        pendingCount: remainingOps.length,
+        lastSyncedAt: remainingOps.length === 0 ? new Date().toISOString() : currentStatus.lastSyncedAt,
+      });
+    } finally {
+      syncInFlight = null;
+    }
+  })();
+
+  return syncInFlight;
+}
+
+/**
+ * Clears local Studio mirrors and outbox on sign-out so a subsequent user on the
+ * same device cannot view the previous person's ledger, time blocks, or OKRs.
+ */
+export async function clearStudioOnSignOut(userId?: string | null): Promise<void> {
+  hydratedUserId = null;
+  resetAllLocalStudioStores();
+  await writeStoredOwner(null);
+  updateStatus({ mode: 'local', pendingCount: 0, lastSyncedAt: null });
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (userId) {
+        localStorage.removeItem(outboxKey(userId));
+      } else {
+        for (let idx = localStorage.length - 1; idx >= 0; idx -= 1) {
+          const k = localStorage.key(idx);
+          if (k && k.startsWith(OUTBOX_PREFIX)) localStorage.removeItem(k);
+        }
+      }
+    }
+    const store = await localStore();
+    if (userId) {
+      await store.removeItem(outboxKey(userId));
+    } else {
+      const keys = await store.getAllKeys();
+      await Promise.all(keys.filter((k) => k.startsWith(OUTBOX_PREFIX)).map((k) => store.removeItem(k)));
+    }
+  } catch {
+    // Ignore storage clear errors during sign-out
+  }
+}

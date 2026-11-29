@@ -37,6 +37,7 @@ import {
   readTimeBlocks,
   removeMasteryGoal,
   removeTimeBlock,
+  subscribeTimeBlockStore,
   writeActiveTimer,
 } from '@/data/time-block-tracker';
 import {
@@ -87,9 +88,18 @@ export function TimeBlockMasteryHub({
   const [timePricing, setTimePricing] = useState(() => readEffectiveTimePricing());
 
   useEffect(() => {
-    return subscribeTimePricingStore(() => {
+    const unsubPricing = subscribeTimePricingStore(() => {
       setTimePricing(readEffectiveTimePricing());
     });
+    const unsubBlocks = subscribeTimeBlockStore(() => {
+      setBlocks(readTimeBlocks());
+      setGoals(readMasteryGoals());
+      setTimer(readActiveTimer());
+    });
+    return () => {
+      unsubPricing();
+      unsubBlocks();
+    };
   }, []);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [selectedHour, setSelectedHour] = useState<number | null>(9);

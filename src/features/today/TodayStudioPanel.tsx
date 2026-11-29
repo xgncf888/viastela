@@ -6,11 +6,14 @@ import { shiftLocalDay } from '@/core/local-day';
 import type { StudyRecord } from '@/core/study';
 import type { TrainingSet } from '@/core/training';
 import { recordsOnDay, type WeightRecord } from '@/core/weight-stats';
+import { ensureStudioSyncRegistered } from '@/data/studio-sync-registry';
 import { openRecordSheet, type RecordSheetKind } from '@/features/record/record-sheet-store';
 import { Stack } from '@/ui/layout';
 import { LifeSynergyPlaygroundHub } from '@/ui/LifeSynergyPlaygroundHub';
 import { OneTapSmartFlowCard } from '@/ui/OneTapSmartFlowCard';
 import { IsometricStudioStage, type SpatialModuleFilter } from '@/ui/IsometricStudioStage';
+
+ensureStudioSyncRegistered();
 
 const LazyTimeBlockMasteryHub = lazy(() =>
   import('@/ui/TimeBlockMasteryHub').then((m) => ({ default: m.TimeBlockMasteryHub })),

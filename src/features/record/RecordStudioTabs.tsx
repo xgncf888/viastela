@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import { type GestureResponderEvent, type LayoutChangeEvent, View } from 'react-native';
 
 import {
@@ -28,8 +28,13 @@ import {
 } from '@/core/time-block-tracker';
 import { timelineSaveNotice } from '@/core/timeline-errors';
 import { MOOD_LABELS, normalizeJournalDraft, validateJournal } from '@/core/timeline-journal';
-import { addLedgerTransaction, readBookkeepingState } from '@/data/bookkeeping';
+import {
+  addLedgerTransaction,
+  readBookkeepingState,
+  subscribeBookkeepingStore,
+} from '@/data/bookkeeping';
 import { recordPledgeReward } from '@/data/life-gamification';
+import { ensureStudioSyncRegistered } from '@/data/studio-sync-registry';
 import { addTimeBlock } from '@/data/time-block-tracker';
 import { saveJournal } from '@/data/timeline';
 import { Button } from '@/ui/Button';
@@ -43,6 +48,8 @@ import { theme } from '@/ui/theme';
 import { showToast } from '@/ui/toast';
 import { CockpitPillButton, TagChip } from '@/ui/WorkbenchPills';
 
+ensureStudioSyncRegistered();
+
 export default function RecordStudioTabs({
   mode,
   daySwitch,
@@ -55,7 +62,11 @@ export default function RecordStudioTabs({
   onSaved: () => void;
 }) {
   const { color } = useTheme();
-  const bkState = readBookkeepingState();
+  const bkState = useSyncExternalStore(
+    subscribeBookkeepingStore,
+    readBookkeepingState,
+    readBookkeepingState,
+  );
   const bkPresets = bkState.quickPresets ?? QUICK_LEDGER_PRESETS;
   const bkBooks = bkState.ledgerBooks && bkState.ledgerBooks.length > 0 ? bkState.ledgerBooks : DEFAULT_LEDGER_BOOKS;
 

@@ -11,6 +11,7 @@ import {
 } from '@/core/life-milestones-okr';
 
 import { createPersistedStore, createPersistedStoreBus, type PersistedStoreListener } from './persisted-store';
+import { enqueueStudioMutation, isApplyingRemoteStudioPatch } from './studio-sync';
 
 const MILESTONES_KEY = 'viastela.life_milestones.v1';
 const OKR_KEY = 'viastela.okr_objectives.v1';
@@ -64,8 +65,21 @@ export function readLifeMilestones(): LifeMilestone[] {
   return milestonesStore.read();
 }
 
+export function applyRemoteLifeMilestones(items: readonly LifeMilestone[]): void {
+  milestonesStore.write([...items]);
+}
+
+export function resetLifeMilestones(): void {
+  milestonesStore.write([...DEFAULT_LIFE_MILESTONES]);
+}
+
 export function writeLifeMilestones(items: readonly LifeMilestone[]): void {
   milestonesStore.write([...items]);
+  if (!isApplyingRemoteStudioPatch()) {
+    for (const milestone of items) {
+      enqueueStudioMutation({ kind: 'upsert_milestone', milestone });
+    }
+  }
 }
 
 export function addLifeMilestone(input: {
@@ -89,13 +103,15 @@ export function addLifeMilestone(input: {
     createdAt: new Date().toISOString(),
   };
   const next = [item, ...readLifeMilestones()];
-  writeLifeMilestones(next);
+  milestonesStore.write(next);
+  enqueueStudioMutation({ kind: 'upsert_milestone', milestone: item });
   return next;
 }
 
 export function removeLifeMilestone(id: string): LifeMilestone[] {
   const next = readLifeMilestones().filter((item) => item.id !== id);
-  writeLifeMilestones(next);
+  milestonesStore.write(next);
+  enqueueStudioMutation({ kind: 'delete_milestone', id });
   return next;
 }
 
@@ -103,8 +119,21 @@ export function readOkrObjectives(): OkrObjective[] {
   return okrStore.read();
 }
 
+export function applyRemoteOkrObjectives(items: readonly OkrObjective[]): void {
+  okrStore.write([...items]);
+}
+
+export function resetOkrObjectives(): void {
+  okrStore.write([...CLEAN_OKR_OBJECTIVES]);
+}
+
 export function writeOkrObjectives(items: readonly OkrObjective[]): void {
   okrStore.write([...items]);
+  if (!isApplyingRemoteStudioPatch()) {
+    for (const objective of items) {
+      enqueueStudioMutation({ kind: 'upsert_okr', objective });
+    }
+  }
 }
 
 export function checkInKeyResult(
@@ -113,9 +142,10 @@ export function checkInKeyResult(
   delta: number,
   localDay: string,
 ): OkrObjective[] {
+  let updatedObjective: OkrObjective | null = null;
   const next = readOkrObjectives().map((obj) => {
     if (obj.id !== objectiveId) return obj;
-    return {
+    updatedObjective = {
       ...obj,
       keyResults: obj.keyResults.map((kr) => {
         if (kr.id !== krId) return kr;
@@ -127,8 +157,10 @@ export function checkInKeyResult(
         };
       }),
     };
+    return updatedObjective;
   });
-  writeOkrObjectives(next);
+  okrStore.write(next);
+  if (updatedObjective) enqueueStudioMutation({ kind: 'upsert_okr', objective: updatedObjective });
   return next;
 }
 
@@ -174,7 +206,8 @@ export function addOkrObjective(input: {
     ],
   };
   const next = [newObj, ...readOkrObjectives()];
-  writeOkrObjectives(next);
+  okrStore.write(next);
+  enqueueStudioMutation({ kind: 'upsert_okr', objective: newObj });
   return next;
 }
 
@@ -195,9 +228,10 @@ export function addKeyResultToObjective(
   const targetVal = Number.isFinite(input.targetValue) ? input.targetValue : 10;
   const step = input.stepDelta ?? (targetVal < startVal ? -0.5 : 1);
 
+  let updatedObjective: OkrObjective | null = null;
   const next = readOkrObjectives().map((obj) => {
     if (obj.id !== objectiveId) return obj;
-    return {
+    updatedObjective = {
       ...obj,
       keyResults: [
         ...obj.keyResults,
@@ -214,14 +248,17 @@ export function addKeyResultToObjective(
         },
       ],
     };
+    return updatedObjective;
   });
-  writeOkrObjectives(next);
+  okrStore.write(next);
+  if (updatedObjective) enqueueStudioMutation({ kind: 'upsert_okr', objective: updatedObjective });
   return next;
 }
 
 export function removeOkrObjective(id: string): OkrObjective[] {
   const next = readOkrObjectives().filter((item) => item.id !== id);
-  writeOkrObjectives(next);
+  okrStore.write(next);
+  enqueueStudioMutation({ kind: 'delete_okr', id });
   return next;
 }
 
@@ -229,23 +266,39 @@ export function readDailyHabits(): HabitItem[] {
   return habitsStore.read();
 }
 
-export function writeDailyHabits(items: readonly HabitItem[]): void {
+export function applyRemoteDailyHabits(items: readonly HabitItem[]): void {
   habitsStore.write([...items]);
 }
 
+export function resetDailyHabits(): void {
+  habitsStore.write([...DEFAULT_HABITS]);
+}
+
+export function writeDailyHabits(items: readonly HabitItem[]): void {
+  habitsStore.write([...items]);
+  if (!isApplyingRemoteStudioPatch()) {
+    for (const habit of items) {
+      enqueueStudioMutation({ kind: 'upsert_habit', habit });
+    }
+  }
+}
+
 export function toggleHabitDay(habitId: string, localDay: string): HabitItem[] {
+  let updatedHabit: HabitItem | null = null;
   const next = readDailyHabits().map((habit) => {
     if (habit.id !== habitId) return habit;
     const exists = habit.completedDays.includes(localDay);
     const updatedDays = exists
       ? habit.completedDays.filter((d) => d !== localDay)
       : [...habit.completedDays, localDay].sort();
-    return {
+    updatedHabit = {
       ...habit,
       completedDays: updatedDays,
     };
+    return updatedHabit;
   });
-  writeDailyHabits(next);
+  habitsStore.write(next);
+  if (updatedHabit) enqueueStudioMutation({ kind: 'upsert_habit', habit: updatedHabit });
   return next;
 }
 
@@ -264,6 +317,7 @@ export function addDailyHabit(input: {
     completedDays: [],
   };
   const next = [...readDailyHabits(), nextHabit];
-  writeDailyHabits(next);
+  habitsStore.write(next);
+  enqueueStudioMutation({ kind: 'upsert_habit', habit: nextHabit });
   return next;
 }

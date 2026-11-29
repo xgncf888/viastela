@@ -8,6 +8,7 @@ import {
 } from '@/core/life-gamification';
 
 import { createPersistedStore, createPersistedStoreBus, type PersistedStoreListener } from './persisted-store';
+import { enqueueCurrentSettingsMutation, isApplyingRemoteStudioPatch } from './studio-sync';
 
 const PLEDGE_VAULT_KEY = 'viastela.pledge_vault.v1';
 const TIME_CAPSULES_KEY = 'viastela.time_capsules.v1';
@@ -126,8 +127,20 @@ export function readSanctuaryStageState(): SanctuaryStageState {
   return sanctuaryStageStore.read();
 }
 
-export function writeSanctuaryStageState(state: SanctuaryStageState): SanctuaryStageState {
+export function applyRemoteSanctuaryStageState(state: SanctuaryStageState): SanctuaryStageState {
   return sanctuaryStageStore.write(state);
+}
+
+export function resetSanctuaryStageState(): void {
+  sanctuaryStageStore.write({ ...CLEAN_SANCTUARY_STAGE_STATE });
+}
+
+export function writeSanctuaryStageState(state: SanctuaryStageState): SanctuaryStageState {
+  const written = sanctuaryStageStore.write(state);
+  if (!isApplyingRemoteStudioPatch()) {
+    queueMicrotask(() => enqueueCurrentSettingsMutation());
+  }
+  return written;
 }
 
 export function updateSanctuaryStageState(
@@ -149,8 +162,19 @@ export function readPledgeVault(): PledgeVaultState {
   return pledgeVaultStore.read();
 }
 
+export function applyRemotePledgeVault(state: PledgeVaultState): void {
+  pledgeVaultStore.write(state);
+}
+
+export function resetPledgeVault(): void {
+  pledgeVaultStore.write(CLEAN_PLEDGE_VAULT);
+}
+
 export function writePledgeVault(state: PledgeVaultState): void {
   pledgeVaultStore.write(state);
+  if (!isApplyingRemoteStudioPatch()) {
+    queueMicrotask(() => enqueueCurrentSettingsMutation());
+  }
 }
 
 export function recordPledgeReward(reason: string, localDay: string, customAmountCny?: number): PledgeVaultState {
@@ -294,8 +318,19 @@ export function readTimeCapsules(): TimeCapsuleItem[] {
   return timeCapsulesStore.read();
 }
 
+export function applyRemoteTimeCapsules(items: readonly TimeCapsuleItem[]): void {
+  timeCapsulesStore.write([...items]);
+}
+
+export function resetTimeCapsules(): void {
+  timeCapsulesStore.write([...DEFAULT_TIME_CAPSULES]);
+}
+
 export function writeTimeCapsules(items: readonly TimeCapsuleItem[]): void {
   timeCapsulesStore.write([...items]);
+  if (!isApplyingRemoteStudioPatch()) {
+    queueMicrotask(() => enqueueCurrentSettingsMutation());
+  }
 }
 
 export function addTimeCapsule(input: {

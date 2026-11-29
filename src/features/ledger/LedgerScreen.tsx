@@ -1,8 +1,11 @@
+import { useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 
 import { computeMonthlyBookkeepingSummary } from '@/core/bookkeeping';
 import { computeLocalDay } from '@/core/local-day';
-import { readBookkeepingState } from '@/data/bookkeeping';
+import { readBookkeepingState, subscribeBookkeepingStore } from '@/data/bookkeeping';
+import { syncStudioWithCloud } from '@/data/studio-sync';
+import { ensureStudioSyncRegistered } from '@/data/studio-sync-registry';
 import { openRecordSheet } from '@/features/record/record-sheet-store';
 import { useShellInset } from '@/features/shell/AppShell';
 import { useWeight } from '@/features/weight/WeightProvider';
@@ -14,14 +17,21 @@ import { Screen } from '@/ui/Screen';
 import { useI18n } from '@/ui/use-i18n';
 import { CockpitHeaderBar } from '@/ui/WorkbenchConsole';
 
+ensureStudioSyncRegistered();
+
 export function LedgerScreen() {
   const { daySwitch, timeZone } = useWeight();
   const inset = useShellInset();
   const layout = useLayoutClass();
   const { t } = useI18n();
+  const bkState = useSyncExternalStore(
+    subscribeBookkeepingStore,
+    readBookkeepingState,
+    readBookkeepingState,
+  );
 
   const localDay = computeLocalDay(new Date(), timeZone, daySwitch);
-  const summary = computeMonthlyBookkeepingSummary(readBookkeepingState(), localDay);
+  const summary = computeMonthlyBookkeepingSummary(bkState, localDay);
 
   const openDesktopBridge = (action: 'palette' | 'scope') => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
@@ -62,7 +72,9 @@ export function LedgerScreen() {
               '1-second natural language logging, 1-tap presets, category calculator pad, and 14-day spend pulse.',
             ),
             timeZone,
-            onRetry: () => undefined,
+            onRetry: () => {
+              void syncStudioWithCloud();
+            },
           }}
         />
         <BookkeepingLedgerHub localDay={localDay} />

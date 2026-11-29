@@ -29,3 +29,10 @@ public.asset_events
 public.journal_entries
 public.push_subscriptions
 public.timeline
+public.ledger_transactions
+public.ledger_settings
+public.time_blocks
+public.mastery_goals
+public.life_milestones
+public.okr_objectives
+public.habit_checkins

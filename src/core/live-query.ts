@@ -9,6 +9,12 @@ export const RECORD_TABLES = [
   'projection_assumptions',
   'journal_entries',
   'push_subscriptions',
+  'ledger_transactions',
+  'time_blocks',
+  'mastery_goals',
+  'life_milestones',
+  'okr_objectives',
+  'habit_checkins',
 ] as const;
 
 export type RecordTable = (typeof RECORD_TABLES)[number];

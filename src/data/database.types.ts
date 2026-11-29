@@ -594,6 +594,316 @@ export type Database = {
         };
         Relationships: [];
       };
+      ledger_transactions: {
+        Row: {
+          account_id: string;
+          amount_cny: number;
+          category_id: string;
+          created_at: string;
+          deleted_at: string | null;
+          id: string;
+          kind: string;
+          ledger_id: string;
+          local_day: string;
+          note: string;
+          owner: string;
+          recurring_rule_id: string | null;
+          to_account_id: string | null;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          account_id: string;
+          amount_cny: number;
+          category_id: string;
+          created_at?: string;
+          deleted_at?: string | null;
+          id: string;
+          kind: string;
+          ledger_id?: string;
+          local_day: string;
+          note?: string;
+          owner?: string;
+          recurring_rule_id?: string | null;
+          to_account_id?: string | null;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Update: {
+          account_id?: string;
+          amount_cny?: number;
+          category_id?: string;
+          created_at?: string;
+          deleted_at?: string | null;
+          id?: string;
+          kind?: string;
+          ledger_id?: string;
+          local_day?: string;
+          note?: string;
+          owner?: string;
+          recurring_rule_id?: string | null;
+          to_account_id?: string | null;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
+      ledger_settings: {
+        Row: {
+          account_initial_balances: Json;
+          chat_messages: Json;
+          couple_profile: Json;
+          currency_symbol: string;
+          ledger_books: Json;
+          monthly_budget_cny: number;
+          pledge_vault: Json;
+          quick_presets: Json;
+          recurring_rules: Json;
+          sanctuary_stage: Json;
+          time_capsules: Json;
+          updated_at: string;
+          user_id: string;
+          wealth_plan: Json;
+        };
+        ComputedFields: never;
+        Insert: {
+          account_initial_balances?: Json;
+          chat_messages?: Json;
+          couple_profile?: Json;
+          currency_symbol?: string;
+          ledger_books?: Json;
+          monthly_budget_cny?: number;
+          pledge_vault?: Json;
+          quick_presets?: Json;
+          recurring_rules?: Json;
+          sanctuary_stage?: Json;
+          time_capsules?: Json;
+          updated_at?: string;
+          user_id?: string;
+          wealth_plan?: Json;
+        };
+        Update: {
+          account_initial_balances?: Json;
+          chat_messages?: Json;
+          couple_profile?: Json;
+          currency_symbol?: string;
+          ledger_books?: Json;
+          monthly_budget_cny?: number;
+          pledge_vault?: Json;
+          quick_presets?: Json;
+          recurring_rules?: Json;
+          sanctuary_stage?: Json;
+          time_capsules?: Json;
+          updated_at?: string;
+          user_id?: string;
+          wealth_plan?: Json;
+        };
+        Relationships: [];
+      };
+      time_blocks: {
+        Row: {
+          category: string;
+          deleted_at: string | null;
+          duration_minutes: number;
+          end_minute: number;
+          goal_id: string | null;
+          id: string;
+          local_day: string;
+          note: string | null;
+          recorded_at: string;
+          start_minute: number;
+          title: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          category: string;
+          deleted_at?: string | null;
+          duration_minutes: number;
+          end_minute: number;
+          goal_id?: string | null;
+          id: string;
+          local_day: string;
+          note?: string | null;
+          recorded_at?: string;
+          start_minute: number;
+          title: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Update: {
+          category?: string;
+          deleted_at?: string | null;
+          duration_minutes?: number;
+          end_minute?: number;
+          goal_id?: string | null;
+          id?: string;
+          local_day?: string;
+          note?: string | null;
+          recorded_at?: string;
+          start_minute?: number;
+          title?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
+      mastery_goals: {
+        Row: {
+          category: string;
+          created_at: string;
+          daily_target_minutes: number;
+          deleted_at: string | null;
+          id: string;
+          prior_hours: number;
+          target_hours: number;
+          title: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          category: string;
+          created_at?: string;
+          daily_target_minutes?: number;
+          deleted_at?: string | null;
+          id: string;
+          prior_hours?: number;
+          target_hours?: number;
+          title: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Update: {
+          category?: string;
+          created_at?: string;
+          daily_target_minutes?: number;
+          deleted_at?: string | null;
+          id?: string;
+          prior_hours?: number;
+          target_hours?: number;
+          title?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
+      life_milestones: {
+        Row: {
+          category: string;
+          created_at: string;
+          deleted_at: string | null;
+          id: string;
+          prep_note: string | null;
+          recurring_annual: boolean;
+          target_date: string;
+          title: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          category: string;
+          created_at?: string;
+          deleted_at?: string | null;
+          id: string;
+          prep_note?: string | null;
+          recurring_annual?: boolean;
+          target_date: string;
+          title: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Update: {
+          category?: string;
+          created_at?: string;
+          deleted_at?: string | null;
+          id?: string;
+          prep_note?: string | null;
+          recurring_annual?: boolean;
+          target_date?: string;
+          title?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
+      okr_objectives: {
+        Row: {
+          category: string;
+          confidence: number;
+          created_at: string;
+          deleted_at: string | null;
+          id: string;
+          key_results: Json;
+          period: string;
+          title: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          category: string;
+          confidence?: number;
+          created_at?: string;
+          deleted_at?: string | null;
+          id: string;
+          key_results?: Json;
+          period: string;
+          title: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Update: {
+          category?: string;
+          confidence?: number;
+          created_at?: string;
+          deleted_at?: string | null;
+          id?: string;
+          key_results?: Json;
+          period?: string;
+          title?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
+      habit_checkins: {
+        Row: {
+          category: string;
+          completed_days: string[];
+          deleted_at: string | null;
+          id: string;
+          title: string;
+          updated_at: string;
+          user_id: string;
+          weekly_target_days: number;
+        };
+        ComputedFields: never;
+        Insert: {
+          category: string;
+          completed_days?: string[];
+          deleted_at?: string | null;
+          id: string;
+          title: string;
+          updated_at?: string;
+          user_id?: string;
+          weekly_target_days?: number;
+        };
+        Update: {
+          category?: string;
+          completed_days?: string[];
+          deleted_at?: string | null;
+          id?: string;
+          title?: string;
+          updated_at?: string;
+          user_id?: string;
+          weekly_target_days?: number;
+        };
+        Relationships: [];
+      };
     };
     Views: {
       timeline: {
