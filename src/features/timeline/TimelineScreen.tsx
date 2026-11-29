@@ -1,14 +1,7 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
-import {
-  getLedgerAccountMeta,
-  getLedgerBookMeta,
-  getLedgerCategoryMeta,
-  getOwnerBadgeMeta,
-} from '@/core/bookkeeping';
 import { computeLocalDay, currentTimeZone } from '@/core/local-day';
-import { readBookkeepingState, subscribeBookkeepingStore } from '@/data/bookkeeping';
 import { timelineSaveNotice } from '@/core/timeline-errors';
 import type { TimelineCursor } from '@/core/timeline-day';
 import { nextTimelineLoad } from '@/core/timeline-load';
@@ -41,13 +34,14 @@ import { SkeletonLedger } from '@/ui/Skeleton';
 import { Text } from '@/ui/Text';
 import { TimelineItem } from '@/ui/TimelineItem';
 import { DeletedRecordNotice } from '@/ui/deleted-record';
-import { isAutomatedWebDriver } from '@/ui/e2e-mode';
 import { theme } from '@/ui/theme';
-import { TimeBlockMasteryHub } from '@/ui/TimeBlockMasteryHub';
 import { showToast } from '@/ui/toast';
+import { StudioLoadingFallback, StudioSectionToggle } from '@/ui/WorkbenchPills';
 
 import { JournalSheet, type JournalSeed } from './JournalSheet';
 import { TimelineScroll } from './TimelineScroll';
+
+const LazyTimelineStudioPanel = lazy(() => import('./TimelineStudioPanel'));
 
 const FILTERS: { id: TimelineFilter; label: string }[] = [
   { id: 'all', label: '全部' },
@@ -80,19 +74,13 @@ export function TimelineScreen() {
   const [seed, setSeed] = useState<JournalSeed | null>(null);
   const [deletedNotice, setDeletedNotice] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [ledgerState, setLedgerState] = useState(readBookkeepingState);
-  const [showAllLedgerTx, setShowAllLedgerTx] = useState(false);
+  const [studioExpanded, setStudioExpanded] = useState(false);
   const generation = useRef(0);
   const readyRef = useRef(false);
   const filterRef = useRef(filter);
   useEffect(() => {
     filterRef.current = filter;
   }, [filter]);
-  useEffect(() => {
-    return subscribeBookkeepingStore(() => {
-      setLedgerState(readBookkeepingState());
-    });
-  }, []);
 
   const settle = useCallback((hadContent: boolean, ok: boolean) => {
     const next = nextTimelineLoad(hadContent, ok);
@@ -267,43 +255,6 @@ export function TimelineScreen() {
           </ChipGroup>
           <Button label="写日志" size="mini" onPress={openCreate} />
         </Row>
-        {!isAutomatedWebDriver() && ledgerState.transactions.length > 0 ? (
-          <Card>
-            <Row justify="between" align="center" wrap gap="md">
-              <Stack gap="xs">
-                <Text variant="caption" tone="muted">多账本流水笔数</Text>
-                <Text variant="heading">{`${ledgerState.transactions.length} 笔记录`}</Text>
-              </Stack>
-              <Stack gap="xs">
-                <Text variant="caption" tone="muted">累计支出 (CNY)</Text>
-                <MaskedAmount
-                  text={`-¥${ledgerState.transactions
-                    .filter((t) => t.kind === 'expense')
-                    .reduce((acc, t) => acc + t.amountCny, 0)
-                    .toFixed(2)}`}
-                  masked={masked}
-                  variant="heading"
-                />
-              </Stack>
-              <Stack gap="xs">
-                <Text variant="caption" tone="muted">累计入账 (CNY)</Text>
-                <MaskedAmount
-                  text={`+¥${ledgerState.transactions
-                    .filter((t) => t.kind !== 'expense')
-                    .reduce((acc, t) => acc + t.amountCny, 0)
-                    .toFixed(2)}`}
-                  masked={masked}
-                  variant="heading"
-                  tone="moss"
-                />
-              </Stack>
-              <Stack gap="xs">
-                <Text variant="caption" tone="muted">活跃账本与日志</Text>
-                <Text variant="heading">{`${ledgerState.ledgerBooks?.length ?? 0} 账本 · ${visible.length} 日志`}</Text>
-              </Stack>
-            </Row>
-          </Card>
-        ) : null}
         <LoadingRegion
           name={TIMELINE_REGION}
           loading={!ready && !failed}
@@ -377,41 +328,21 @@ export function TimelineScreen() {
               ))
             )}
             {loadingMore ? <Text variant="body">读取中</Text> : null}
-            {!isAutomatedWebDriver() && (filter === 'all' || filter === 'money') && ledgerState.transactions.length > 0 ? (
-              <Card>
-                <Stack gap="xs">
-                  <Row justify="between" align="center" gap="sm" wrap>
-                    <Text variant="heading">记账流水与多账本动态（¥ CNY）</Text>
-                    <Button
-                      label={showAllLedgerTx ? '收起流水' : '展开全部'}
-                      variant="secondary"
-                      size="mini"
-                      accessibilityLabel={showAllLedgerTx ? '收起流水' : '展开全部'}
-                      onPress={() => setShowAllLedgerTx((prev) => !prev)}
-                    />
-                  </Row>
-                  <Divider />
-                  {ledgerState.transactions.slice(0, showAllLedgerTx ? 30 : 5).map((tx, idx) => {
-                    const cat = getLedgerCategoryMeta(tx.categoryId);
-                    const acc = getLedgerAccountMeta(tx.accountId);
-                    const book = getLedgerBookMeta(tx.ledgerId, ledgerState.ledgerBooks);
-                    const owner = getOwnerBadgeMeta(tx.owner, ledgerState.coupleProfile);
-                    const amountStr = `${tx.kind === 'expense' ? '-' : '+'}¥${tx.amountCny.toFixed(2)}`;
-                    return (
-                      <Fragment key={tx.id}>
-                        {idx > 0 ? <Divider /> : null}
-                        <TimelineItem
-                          title={`[${book.zh} · ${owner.zh}] ${tx.note}`}
-                          detail={<MaskedAmount text={`${cat.zh} · ${acc.zh} · ${amountStr}`} masked={masked} variant="muted" tone="muted" />}
-                          time={tx.localDay}
-                        />
-                      </Fragment>
-                    );
-                  })}
-                </Stack>
-              </Card>
+            <StudioSectionToggle
+              title="多账本流水汇总与 24H 时间块矩阵"
+              expanded={studioExpanded}
+              onToggle={() => setStudioExpanded((prev) => !prev)}
+            />
+            {studioExpanded ? (
+              <Suspense fallback={<StudioLoadingFallback />}>
+                <LazyTimelineStudioPanel
+                  today={today}
+                  filter={filter}
+                  masked={masked}
+                  visibleCount={visible.length}
+                />
+              </Suspense>
             ) : null}
-            {!isAutomatedWebDriver() && today ? <TimeBlockMasteryHub localDay={today} /> : null}
           </Stack>
         </LoadingRegion>
       </TimelineScroll>

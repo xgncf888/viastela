@@ -1,18 +1,11 @@
 name: Build All-Platform Packages
 
-# Zero-npm-dependency multi-platform native package builder & publisher:
-# Runs on `ubuntu-latest` so it never gets blocked by GitHub's `macos-latest` runner capacity shortages
-# ("The job was not acquired by Runner of type hosted even after multiple attempts").
-# 1. `android-apk`: Compiles standalone signed `viastela-android.apk` using `$ANDROID_HOME` in ~15s.
-# 2. `apple-packages`: Builds `viastela-ios.mobileconfig`, repackages `viastela-ios-unsigned.ipa`, and verifies `viastela-macos.dmg` / `viastela-macos.pkg`.
-# 3. `publish-release`: Publishes all raw native installers (.pkg, .dmg, .apk, .ipa, .mobileconfig) to GitHub Releases (`latest`)
-#    and syncs the raw mobile packages back into `releases/`.
+# Multi-platform native package builder & publisher:
+# Runs on release tags (`v*`) or manual `workflow_dispatch` (so routine commits on `main` only run `ci.yml`).
+# Exports the official Expo Web bundle first and packages `releases/viastela-web-pwa.zip` before building `.apk` and `.mobileconfig`.
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - gemini/ui-refinement
     tags:
       - 'v*'
 
@@ -30,19 +23,34 @@ jobs:
   android-apk:
     name: Build Native Android .apk
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
+      - name: Install dependencies & export official Expo Web bundle
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co' }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY || 'public-anon-placeholder' }}
+        run: |
+          npm ci
+          npm run export:web
+          mkdir -p releases
+          (cd dist && zip -qr ../releases/viastela-web-pwa.zip .)
       - name: Compile & sign standalone viastela-android.apk
         run: node scripts/build-android-apk.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: viastela-android-apk
-          path: releases/viastela-android.apk
+          path: |
+            releases/viastela-android.apk
+            releases/viastela-web-pwa.zip
           if-no-files-found: error
 
   apple-packages:
@@ -51,11 +59,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Build native iOS .ipa and .mobileconfig
+      - name: Build native iOS .mobileconfig
         run: node scripts/build-ios-ipa.mjs
-      - name: Verify macOS .dmg & .pkg bundles
+      - name: Verify Apple release bundles
         run: |
-          ls -lh releases/viastela-macos.dmg releases/viastela-macos.pkg releases/viastela-ios-unsigned.ipa releases/viastela-ios.mobileconfig
+          ls -lh releases/viastela-ios.mobileconfig
       - uses: actions/upload-artifact@v4
         with:
           name: viastela-apple-packages
@@ -82,7 +90,7 @@ jobs:
           path: releases
           merge-multiple: true
         continue-on-error: true
-      - name: Update SHA256SUMS.txt & optionally sync releases/ on manual dispatch
+      - name: Update SHA256SUMS.txt
         run: |
           cd releases
           rm -rf *.app
@@ -90,17 +98,6 @@ jobs:
           FILES=(*.pkg *.dmg *.apk *.ipa *.mobileconfig *.zip)
           if [ ${#FILES[@]} -gt 0 ]; then
             sha256sum "${FILES[@]}" > SHA256SUMS.txt
-          fi
-          cd ..
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add releases/
-            if ! git diff --cached --quiet; then
-              git commit -m "chore(release): update raw Android .apk, iOS .ipa, and macOS .dmg packages [skip ci]"
-              git pull --rebase -X ours origin ${{ github.ref_name }} || true
-              git push origin HEAD:${{ github.ref_name }} || true
-            fi
           fi
       - name: Publish or Update GitHub Release (`latest`)
         uses: softprops/action-gh-release@v2
@@ -113,7 +110,7 @@ jobs:
             - **Android Native App**: `viastela-android.apk` (Tap to install directly on Android phones)
             - **iOS Direct Home-Screen App**: `viastela-ios.mobileconfig` (Open in Safari or AirDrop to iPhone to install directly to Home Screen without sideloading)
             - **iOS Native Bundle**: `viastela-ios-unsigned.ipa` (For AltStore / Sideloadly / TrollStore)
-            - **Charioteer Plugin**: `viastela-charioteer-plugin.zip` (`@charioteer/viastela`)
+            - **Web PWA Bundle**: `viastela-web-pwa.zip`
           prerelease: false
           make_latest: true
           files: |

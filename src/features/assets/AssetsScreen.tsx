@@ -1,14 +1,7 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 
 import { assetSaveNotice } from '@/core/asset-errors';
-import {
-  type BookkeepingState,
-  computeAccountBalances,
-  computeMultiLedgerPoolBreakdown,
-  computeWealthGoalTrajectory,
-} from '@/core/bookkeeping';
-import { readBookkeepingState, subscribeBookkeepingStore } from '@/data/bookkeeping';
 import { deletedAccountUndo } from '@/core/asset-form';
 import { dashboardTotalUsd } from '@/core/asset-summary';
 import { balanceAfterUsd, balanceUsdRate } from '@/core/balance-write';
@@ -76,11 +69,9 @@ import { Card } from '@/ui/Card';
 import { Chip } from '@/ui/Chip';
 import { ChipGroup } from '@/ui/ChipGroup';
 import { Content } from '@/ui/Content';
-import { isAutomatedWebDriver } from '@/ui/e2e-mode';
 import { EmptyState } from '@/ui/EmptyState';
 import { LineChart, type ChartStroke } from '@/ui/LineChart';
 import { LoadingRegion } from '@/ui/LoadingRegion';
-import { MarketPulseBoard } from '@/ui/MarketPulseBoard';
 import { Callout, Columns, Divider, Row, ScreenHeader, Stack } from '@/ui/layout';
 import { RefreshStatus } from '@/ui/RefreshStatus';
 import { SkeletonDisplay, SkeletonLedger, SkeletonMetric, SkeletonText } from '@/ui/Skeleton';
@@ -93,9 +84,12 @@ import { useTheme } from '@/ui/ThemeProvider';
 import { TimelineItem } from '@/ui/TimelineItem';
 import { theme } from '@/ui/theme';
 import { showToast } from '@/ui/toast';
+import { StudioLoadingFallback, StudioSectionToggle } from '@/ui/WorkbenchPills';
 
 import { quoteLineStatus, refreshOutcome } from './refresh-state';
 import { AccountForm, AssumptionsForm, BalanceForm, GoalForm, HoldingForm } from './sheets';
+
+const LazyAssetsStudioPanel = lazy(() => import('./AssetsStudioPanel'));
 
 const DEFAULT_RATES: [number, number, number] = [0.03, 0.05, 0.07];
 
@@ -127,15 +121,10 @@ export function AssetsScreen() {
   const [refreshError, setRefreshError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [ready, setReady] = useState<Ready | null>(null);
-  const [ledgerState, setLedgerState] = useState(readBookkeepingState);
+  const [studioExpanded, setStudioExpanded] = useState(false);
   const [sheet, setSheet] = useState<
     null | 'account' | 'balances' | 'holding' | 'assumptions' | 'goal' | { kind: 'balance'; accountId: string } | { kind: 'holding'; id: string }
   >(null);
-  useEffect(() => {
-    return subscribeBookkeepingStore(() => {
-      setLedgerState(readBookkeepingState());
-    });
-  }, []);
   const userId = session?.userId ?? null;
   const readyRef = useRef<Ready | null>(null);
   const reloadRef = useRef<() => Promise<void>>(async () => undefined);
@@ -296,289 +285,297 @@ export function AssetsScreen() {
           onRetry={() => void reload()}
           skeleton={<AssetsSkeleton />}
         >
-          {book?.source === 'cost_basis' ? <Callout tone="warning" message={COST_BASIS_CALLOUT} /> : null}
-          {visibleAccounts.length === 0 ? (
-            <Card>
-              <EmptyState
-                title="还没有账户"
-                description="先添加一个账户，再记下余额和持仓。"
-                action={<Button label="添加第一个账户" onPress={() => setSheet('account')} />}
-              />
-            </Card>
-          ) : model ? (
-            <Stack gap="md">
-              <Columns
-                main={
-                  <Stack gap="md">
-                    <Overview
+          <Stack gap="md">
+            {book?.source === 'cost_basis' ? <Callout tone="warning" message={COST_BASIS_CALLOUT} /> : null}
+            {visibleAccounts.length === 0 ? (
+              <Card>
+                <EmptyState
+                  title="还没有账户"
+                  description="先添加一个账户，再记下余额和持仓。"
+                  action={<Button label="添加第一个账户" onPress={() => setSheet('account')} />}
+                />
+              </Card>
+            ) : model ? (
+              <Stack gap="md">
+                <Columns
+                  main={
+                    <Stack gap="md">
+                      <Overview
+                        model={model}
+                        masked={masked}
+                        onGoal={() => setSheet('goal')}
+                        onUpdateBalances={() => setSheet('balances')}
+                        refresh={quoteRefresh}
+                        onRetry={() => void reload()}
+                        timeZone={timeZone}
+                        cachedAt={refreshCachedAt}
+                      />
+                      <AssetMixRow model={model} masked={masked} />
+                    </Stack>
+                  }
+                  aside={
+                    <Projection
                       model={model}
                       masked={masked}
-                      onGoal={() => setSheet('goal')}
-                      onUpdateBalances={() => setSheet('balances')}
-                      refresh={quoteRefresh}
-                      onRetry={() => void reload()}
-                      timeZone={timeZone}
-                      cachedAt={refreshCachedAt}
+                      onAdjust={() => setSheet('assumptions')}
+                      onReveal={() => void persistMask(false)}
+                      onSelect={(index) => {
+                        void selectRate(index).catch((error: unknown) => {
+                          showToast({ text: assetSaveNotice(error).message, tone: 'error' });
+                        });
+                      }}
                     />
-                    <AssetMixRow model={model} masked={masked} />
-                  </Stack>
-                }
-                aside={
-                  <Projection
-                    model={model}
-                    masked={masked}
-                    onAdjust={() => setSheet('assumptions')}
-                    onReveal={() => void persistMask(false)}
-                    onSelect={(index) => {
-                      void selectRate(index).catch((error: unknown) => {
-                        showToast({ text: assetSaveNotice(error).message, tone: 'error' });
-                      });
-                    }}
-                  />
-                }
-              />
+                  }
+                />
 
-              <Columns
-                main={
-                  <Stack gap="md">
-                    <Card>
-                      <Row justify="between" align="center" gap="sm">
-                        <Text variant="heading">账户</Text>
-                        <Row gap="xs" align="center">
-                          <Button label="全部更新余额" variant="ghost" onPress={() => setSheet('balances')} />
-                          <Button label="添加账户" variant="secondary" size="mini" accessibilityLabel="添加账户" onPress={() => setSheet('account')} />
+                <Columns
+                  main={
+                    <Stack gap="md">
+                      <Card>
+                        <Row justify="between" align="center" gap="sm">
+                          <Text variant="heading">账户</Text>
+                          <Row gap="xs" align="center">
+                            <Button label="全部更新余额" variant="ghost" onPress={() => setSheet('balances')} />
+                            <Button label="添加账户" variant="secondary" size="mini" accessibilityLabel="添加账户" onPress={() => setSheet('account')} />
+                          </Row>
                         </Row>
-                      </Row>
-                      <Divider />
-                      {visibleAccounts.map((account, index) => {
-                        const balance = latestBalance(portfolio?.balances ?? [], account.id);
-                        const blocked = (portfolio?.holdings ?? []).some((holding) => holding.accountId === account.id);
-                        return (
-                          <Fragment key={account.id}>
-                            {index > 0 ? <Divider /> : null}
-                            <Stack
-                              gap="xs"
-                              accessibilityLabel={nativeAmountRowLabel(
-                                [
-                                  account.name,
-                                  ' ',
-                                  {
-                                    text: balance ? formatMoney(balance.amount, account.currency) : '暂无价格',
-                                    masked: masked && Boolean(balance),
-                                  },
-                                ],
-                                Platform.OS,
-                              )}
-                            >
-                              <Row justify="between" align="center" gap="sm">
-                                <Row gap="sm" align="center">
-                                  <Text variant="body" style={{ fontWeight: theme.fontWeight.medium }}>
-                                    {account.name}
-                                  </Text>
-                                  <Text variant="caption">{account.currency}</Text>
+                        <Divider />
+                        {visibleAccounts.map((account, index) => {
+                          const balance = latestBalance(portfolio?.balances ?? [], account.id);
+                          const blocked = (portfolio?.holdings ?? []).some((holding) => holding.accountId === account.id);
+                          return (
+                            <Fragment key={account.id}>
+                              {index > 0 ? <Divider /> : null}
+                              <Stack
+                                gap="xs"
+                                accessibilityLabel={nativeAmountRowLabel(
+                                  [
+                                    account.name,
+                                    ' ',
+                                    {
+                                      text: balance ? formatMoney(balance.amount, account.currency) : '暂无价格',
+                                      masked: masked && Boolean(balance),
+                                    },
+                                  ],
+                                  Platform.OS,
+                                )}
+                              >
+                                <Row justify="between" align="center" gap="sm">
+                                  <Row gap="sm" align="center">
+                                    <Text variant="body" style={{ fontWeight: theme.fontWeight.medium }}>
+                                      {account.name}
+                                    </Text>
+                                    <Text variant="caption">{account.currency}</Text>
+                                  </Row>
+                                  <MaskedAmount
+                                    text={balance ? formatMoney(balance.amount, account.currency) : '暂无价格'}
+                                    masked={masked && Boolean(balance)}
+                                    variant="heading"
+                                  />
                                 </Row>
-                                <MaskedAmount
-                                  text={balance ? formatMoney(balance.amount, account.currency) : '暂无价格'}
-                                  masked={masked && Boolean(balance)}
-                                  variant="heading"
-                                />
-                              </Row>
-                              <Row justify="between" align="center" gap="sm" wrap>
-                                <View style={{ flex: 1 }}>
-                                  {balance && account.currency !== 'USD' && model.approx.get(account.id) != null ? (
+                                <Row justify="between" align="center" gap="sm" wrap>
+                                  <View style={{ flex: 1 }}>
+                                    {balance && account.currency !== 'USD' && model.approx.get(account.id) != null ? (
+                                      <Text
+                                        variant="muted"
+                                        accessibilityLabel={nativeAmountRowLabel(
+                                          ['≈ ', { text: formatMoney(model.approx.get(account.id) ?? 0, 'USD'), masked }],
+                                          Platform.OS,
+                                        )}
+                                      >
+                                        ≈{' '}
+                                        <MaskedAmount
+                                          text={formatMoney(model.approx.get(account.id) ?? 0, 'USD')}
+                                          masked={masked}
+                                          variant="muted"
+                                        />
+                                      </Text>
+                                    ) : blocked ? (
+                                      <Text variant="muted">先移除这个账户里的持仓</Text>
+                                    ) : null}
+                                  </View>
+                                  <Row gap="xs" align="center">
+                                    <Button
+                                      label="更新余额"
+                                      variant="ghost"
+                                      onPress={() => setSheet({ kind: 'balance', accountId: account.id })}
+                                    />
+                                    {blocked ? null : (
+                                      <Button
+                                        label="删除"
+                                        variant="ghost"
+                                        onPress={() =>
+                                          scheduleDeferredDelete(
+                                            'assets',
+                                            account.id,
+                                            async () => {
+                                              try {
+                                                await softDeleteAccount(account.id);
+                                                await reloadRef.current();
+                                              } catch (error) {
+                                                showToast({ text: assetSaveNotice(error).message, tone: 'error' });
+                                              }
+                                            },
+                                            deletedAccountUndo(account.name),
+                                          )
+                                        }
+                                      />
+                                    )}
+                                  </Row>
+                                </Row>
+                              </Stack>
+                            </Fragment>
+                          );
+                        })}
+                      </Card>
+
+                      <Card>
+                        <Row justify="between" align="center" gap="sm">
+                          <Text variant="heading">持仓</Text>
+                          <Button label="+ 持仓" variant="secondary" size="mini" accessibilityLabel="添加持仓" onPress={() => setSheet('holding')} />
+                        </Row>
+                        <Divider />
+                        {visibleHoldings.length === 0 ? <Text variant="muted">还没有持仓</Text> : null}
+                        {visibleHoldings.map((holding, index) => {
+                          const account = visibleAccounts.find((item) => item.id === holding.accountId);
+                          const priced = model.priced.get(holding.id);
+                          return (
+                            <Fragment key={holding.id}>
+                              {index > 0 ? <Divider /> : null}
+                              <Stack gap="xs">
+                                <Row justify="between" align="center" gap="sm">
+                                  <Row gap="sm" align="center" wrap>
+                                    <Text variant="body" style={{ fontWeight: theme.fontWeight.medium }}>
+                                      {holding.symbol}
+                                    </Text>
+                                    {account ? <Text variant="caption">{account.name}</Text> : null}
                                     <Text
                                       variant="muted"
                                       accessibilityLabel={nativeAmountRowLabel(
-                                        ['≈ ', { text: formatMoney(model.approx.get(account.id) ?? 0, 'USD'), masked }],
+                                        [{ text: `${formatShares(holding.quantity)} 股`, masked }],
                                         Platform.OS,
                                       )}
                                     >
-                                      ≈{' '}
-                                      <MaskedAmount
-                                        text={formatMoney(model.approx.get(account.id) ?? 0, 'USD')}
-                                        masked={masked}
-                                        variant="muted"
-                                      />
+                                      <MaskedAmount text={`${formatShares(holding.quantity)} 股`} masked={masked} variant="muted" />
                                     </Text>
-                                  ) : blocked ? (
-                                    <Text variant="muted">先移除这个账户里的持仓</Text>
-                                  ) : null}
-                                </View>
-                                <Row gap="xs" align="center">
-                                  <Button
-                                    label="更新余额"
-                                    variant="ghost"
-                                    onPress={() => setSheet({ kind: 'balance', accountId: account.id })}
-                                  />
-                                  {blocked ? null : (
+                                  </Row>
+                                  {priced ? (
+                                    <MaskedAmount text={formatMoney(priced.value, 'USD')} masked={masked} variant="heading" />
+                                  ) : (
+                                    <Text variant="body" tone="muted">
+                                      {QUOTE_MISS_LINE}
+                                    </Text>
+                                  )}
+                                </Row>
+                                <Row justify="between" align="center" gap="sm" wrap>
+                                  <Row gap="sm" align="center" wrap>
+                                    {priced ? (
+                                      <Text variant="muted" tone={priced.label.tone === 'warning' ? 'warning' : 'muted'}>
+                                        {priced.label.text}
+                                      </Text>
+                                    ) : null}
+                                    {priced && holding.costBasisUsd !== null ? (
+                                      <Text
+                                        variant="muted"
+                                        accessibilityLabel={nativeAmountRowLabel(
+                                          ['盈亏 ', { text: formatMoney(priced.value - holding.costBasisUsd, 'USD'), masked }],
+                                          Platform.OS,
+                                        )}
+                                      >
+                                        盈亏{' '}
+                                        <MaskedAmount
+                                          text={formatMoney(priced.value - holding.costBasisUsd, 'USD')}
+                                          masked={masked}
+                                          variant="muted"
+                                        />
+                                      </Text>
+                                    ) : null}
+                                  </Row>
+                                  <Row gap="xs" align="center">
+                                    <Button label="编辑" variant="ghost" onPress={() => setSheet({ kind: 'holding', id: holding.id })} />
                                     <Button
                                       label="删除"
                                       variant="ghost"
                                       onPress={() =>
-                                        scheduleDeferredDelete(
-                                          'assets',
-                                          account.id,
-                                          async () => {
-                                            try {
-                                              await softDeleteAccount(account.id);
-                                              await reloadRef.current();
-                                            } catch (error) {
-                                              showToast({ text: assetSaveNotice(error).message, tone: 'error' });
-                                            }
-                                          },
-                                          deletedAccountUndo(account.name),
-                                        )
+                                        scheduleDeferredDelete('assets', holding.id, async () => {
+                                          try {
+                                            await softDeleteHolding(holding.id);
+                                            await reloadRef.current();
+                                          } catch (error) {
+                                            showToast({ text: assetSaveNotice(error).message, tone: 'error' });
+                                          }
+                                        })
                                       }
                                     />
-                                  )}
+                                  </Row>
                                 </Row>
-                              </Row>
-                            </Stack>
-                          </Fragment>
-                        );
-                      })}
-                    </Card>
-
+                              </Stack>
+                            </Fragment>
+                          );
+                        })}
+                      </Card>
+                    </Stack>
+                  }
+                  aside={
                     <Card>
-                      <Row justify="between" align="center" gap="sm">
-                        <Text variant="heading">持仓</Text>
-                        <Button label="+ 持仓" variant="secondary" size="mini" accessibilityLabel="添加持仓" onPress={() => setSheet('holding')} />
-                      </Row>
+                      <Text variant="heading">最近变动</Text>
                       <Divider />
-                      {visibleHoldings.length === 0 ? <Text variant="muted">还没有持仓</Text> : null}
-                      {visibleHoldings.map((holding, index) => {
-                        const account = visibleAccounts.find((item) => item.id === holding.accountId);
-                        const priced = model.priced.get(holding.id);
-                        return (
-                          <Fragment key={holding.id}>
-                            {index > 0 ? <Divider /> : null}
-                            <Stack gap="xs">
-                              <Row justify="between" align="center" gap="sm">
-                                <Row gap="sm" align="center" wrap>
-                                  <Text variant="body" style={{ fontWeight: theme.fontWeight.medium }}>
-                                    {holding.symbol}
-                                  </Text>
-                                  {account ? <Text variant="caption">{account.name}</Text> : null}
-                                  <Text
-                                    variant="muted"
-                                    accessibilityLabel={nativeAmountRowLabel(
-                                      [{ text: `${formatShares(holding.quantity)} 股`, masked }],
-                                      Platform.OS,
-                                    )}
-                                  >
-                                    <MaskedAmount text={`${formatShares(holding.quantity)} 股`} masked={masked} variant="muted" />
-                                  </Text>
-                                </Row>
-                                {priced ? (
-                                  <MaskedAmount text={formatMoney(priced.value, 'USD')} masked={masked} variant="heading" />
-                                ) : (
-                                  <Text variant="body" tone="muted">
-                                    {QUOTE_MISS_LINE}
-                                  </Text>
-                                )}
-                              </Row>
-                              <Row justify="between" align="center" gap="sm" wrap>
-                                <Row gap="sm" align="center" wrap>
-                                  {priced ? (
-                                    <Text variant="muted" tone={priced.label.tone === 'warning' ? 'warning' : 'muted'}>
-                                      {priced.label.text}
-                                    </Text>
-                                  ) : null}
-                                  {priced && holding.costBasisUsd !== null ? (
-                                    <Text
-                                      variant="muted"
-                                      accessibilityLabel={nativeAmountRowLabel(
-                                        ['盈亏 ', { text: formatMoney(priced.value - holding.costBasisUsd, 'USD'), masked }],
-                                        Platform.OS,
-                                      )}
-                                    >
-                                      盈亏{' '}
-                                      <MaskedAmount
-                                        text={formatMoney(priced.value - holding.costBasisUsd, 'USD')}
-                                        masked={masked}
-                                        variant="muted"
-                                      />
-                                    </Text>
-                                  ) : null}
-                                </Row>
-                                <Row gap="xs" align="center">
-                                  <Button label="编辑" variant="ghost" onPress={() => setSheet({ kind: 'holding', id: holding.id })} />
-                                  <Button
-                                    label="删除"
-                                    variant="ghost"
-                                    onPress={() =>
-                                      scheduleDeferredDelete('assets', holding.id, async () => {
-                                        try {
-                                          await softDeleteHolding(holding.id);
-                                          await reloadRef.current();
-                                        } catch (error) {
-                                          showToast({ text: assetSaveNotice(error).message, tone: 'error' });
-                                        }
-                                      })
-                                    }
-                                  />
-                                </Row>
-                              </Row>
-                            </Stack>
-                          </Fragment>
-                        );
-                      })}
+                      {model.activity.length === 0 ? <Text variant="muted">还没有变动</Text> : null}
+                      {model.activity.map((item, index) => (
+                        <Fragment key={item.id}>
+                          {index > 0 ? <Divider /> : null}
+                          <TimelineItem
+                            title={item.title}
+                            time={item.time}
+                            detail={item.detail ? <MaskedAmount text={item.detail} masked={masked} variant="muted" /> : undefined}
+                            accessibilityLabel={
+                              item.detail ? nativeAmountRowLabel([item.title, ' ', { text: item.detail, masked }], Platform.OS) : undefined
+                            }
+                          />
+                        </Fragment>
+                      ))}
                     </Card>
-                  </Stack>
-                }
-                aside={
-                  <Card>
-                    <Text variant="heading">最近变动</Text>
-                    <Divider />
-                    {model.activity.length === 0 ? <Text variant="muted">还没有变动</Text> : null}
-                    {model.activity.map((item, index) => (
-                      <Fragment key={item.id}>
-                        {index > 0 ? <Divider /> : null}
-                        <TimelineItem
-                          title={item.title}
-                          time={item.time}
-                          detail={item.detail ? <MaskedAmount text={item.detail} masked={masked} variant="muted" /> : undefined}
-                          accessibilityLabel={
-                            item.detail ? nativeAmountRowLabel([item.title, ' ', { text: item.detail, masked }], Platform.OS) : undefined
-                          }
-                        />
-                      </Fragment>
-                    ))}
-                  </Card>
-                }
-              />
-              {!isAutomatedWebDriver() ? (
-                <>
-                  <CnyLedgerBridgeCard
-                    ledgerState={ledgerState}
-                    masked={masked}
-                    onSyncMonthlyCashflowToAssumptions={async (monthlyNetUsd) => {
-                      const assumptions = portfolio?.assumptions;
-                      const rates = assumptions?.returnRates ?? DEFAULT_RATES;
-                      await saveAssumptions({
-                        id: assumptions?.id ?? createId(),
-                        startUsd: assumptions?.startUsd ?? Math.round(book?.total_usd ?? 100000),
-                        startMonth:
-                          assumptions?.startMonth ?? `${civilLocalDay(new Date(), timeZone).slice(0, 7)}-01`,
-                        monthlyNetUsd,
-                        returnRates: rates,
-                        mainRateIndex: assumptions?.mainRateIndex ?? 1,
-                      });
-                      showToast({
-                        text: `✓ 已将人民币合池月结余折算同步至净值预测（+$${monthlyNetUsd.toLocaleString('en-US')}/月）`,
-                      });
-                      await reload();
-                    }}
-                  />
-                  <MarketPulseBoard
-                    holdingSymbols={visibleHoldings.map((item) => item.symbol)}
-                  />
-                </>
-              ) : null}
-            </Stack>
-          ) : !isAutomatedWebDriver() ? (
-            <MarketPulseBoard />
-          ) : null}
+                  }
+                />
+              </Stack>
+            ) : null}
+
+            <StudioSectionToggle
+              title="人民币合池账本与全球市场脉搏"
+              expanded={studioExpanded}
+              onToggle={() => setStudioExpanded((prev) => !prev)}
+            />
+            {studioExpanded ? (
+              <Suspense fallback={<StudioLoadingFallback />}>
+                <LazyAssetsStudioPanel
+                  masked={masked}
+                  timeZone={timeZone}
+                  holdingSymbols={visibleHoldings.map((item) => item.symbol)}
+                  onSyncMonthlyCashflowToAssumptions={
+                    model
+                      ? async (monthlyNetUsd) => {
+                          const assumptions = portfolio?.assumptions;
+                          const rates = assumptions?.returnRates ?? DEFAULT_RATES;
+                          await saveAssumptions({
+                            id: assumptions?.id ?? createId(),
+                            startUsd: assumptions?.startUsd ?? Math.round(book?.total_usd ?? 100000),
+                            startMonth:
+                              assumptions?.startMonth ?? `${civilLocalDay(new Date(), timeZone).slice(0, 7)}-01`,
+                            monthlyNetUsd,
+                            returnRates: rates,
+                            mainRateIndex: assumptions?.mainRateIndex ?? 1,
+                          });
+                          showToast({
+                            text: `✓ 已将人民币合池月结余折算同步至净值预测（+$${monthlyNetUsd.toLocaleString('en-US')}/月）`,
+                          });
+                          await reload();
+                        }
+                      : undefined
+                  }
+                />
+              </Suspense>
+            ) : null}
+          </Stack>
         </LoadingRegion>
       </Content>
       <AccountForm
@@ -1119,75 +1116,6 @@ function eventTitle(event: AssetEventRow): string {
   if (event.kind === 'holding_changed') return `调整了 ${event.symbol ?? ''} 持仓`.trim();
   if (event.kind === 'goal_changed') return '修改了目标';
   return '资产变动';
-}
-
-function CnyLedgerBridgeCard({
-  ledgerState,
-  masked,
-  onSyncMonthlyCashflowToAssumptions,
-}: {
-  ledgerState: BookkeepingState;
-  masked: boolean;
-  onSyncMonthlyCashflowToAssumptions?: (monthlyNetUsd: number) => Promise<void>;
-}) {
-  const wallets = computeAccountBalances(
-    ledgerState.transactions,
-    ledgerState.accountInitialBalances,
-  );
-  const walletTotalCny = wallets.reduce((sum, w) => sum + w.balanceCny, 0);
-  const pool = computeMultiLedgerPoolBreakdown(ledgerState, '2026-11');
-  const traj = computeWealthGoalTrajectory({
-    wealthPlan: ledgerState.wealthPlan,
-    recurringRules: ledgerState.recurringRules,
-    fallbackMonthlyIncomeCny: pool.pooledMonthIncomeCny || 30000,
-  });
-  const liquidPlusSavedCny = Math.round(walletTotalCny + ledgerState.wealthPlan.currentSavedCny);
-  const estimatedMonthlyUsd = Math.max(
-    100,
-    Math.round((Math.max(0, pool.pooledNetCashflowCny) || traj.monthlyInvestCny) / 7.2),
-  );
-
-  return (
-    <Card>
-      <Stack gap="xs">
-        <Row justify="between" align="center" gap="sm" wrap>
-          <Text variant="heading">人民币账本资金池与四大账户实时结余（¥ CNY）</Text>
-          <Row gap="xs" align="center" wrap>
-            <Text variant="caption" tone="muted">
-              {`已合池 ${pool.items.filter((i) => i.book.includeInPool).length}/${pool.items.length} 个账本`}
-            </Text>
-            {onSyncMonthlyCashflowToAssumptions ? (
-              <Button
-                label={`⇄ 同步月储蓄 ($${estimatedMonthlyUsd}/月) 至预测曲线`}
-                variant="secondary"
-                size="mini"
-                onPress={() => void onSyncMonthlyCashflowToAssumptions(estimatedMonthlyUsd)}
-              />
-            ) : null}
-          </Row>
-        </Row>
-        <Divider />
-        <Row justify="between" align="center" gap="sm" wrap>
-          <Text variant="label">记账账户 + 定投本金合计</Text>
-          <MaskedAmount
-            text={`¥${liquidPlusSavedCny.toLocaleString('en-US')}`}
-            masked={masked}
-            variant="heading"
-          />
-        </Row>
-        <Row justify="between" align="center" gap="sm" wrap>
-          {wallets.map((w) => (
-            <Text key={w.account.id} variant="caption" tone="muted">
-              {`${w.account.zh}: ¥${w.balanceCny.toLocaleString('en-US')}`}
-            </Text>
-          ))}
-        </Row>
-        <Text variant="muted">
-          {`多账本合池月净流 ${pool.pooledNetCashflowCny >= 0 ? '+' : ''}¥${pool.pooledNetCashflowCny.toLocaleString('en-US')} · 定投 ${traj.investRatePct}% 预计 ${traj.estimatedGoalYearMonth} 达成 ¥${Math.round(traj.targetWealthCny / 10000)}万目标`}
-        </Text>
-      </Stack>
-    </Card>
-  );
 }
 
 function AssetsSkeleton() {

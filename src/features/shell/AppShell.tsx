@@ -1,23 +1,15 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Modal, Platform, Pressable, View } from 'react-native';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Platform, Pressable, View } from 'react-native';
 import { router, usePathname } from 'expo-router';
 
 import { brand } from '@/config/brand';
 import {
   buildCharioteerPluginManifest,
-  type CharioteerCommandContribution,
   type CharioteerPluginManifest,
   detectRuntimeHostMode,
   type RuntimeHostMode,
 } from '@/core/charioteer-plugin';
-import { computeMonthlyBookkeepingSummary } from '@/core/bookkeeping';
 import { computeLocalDay, formatMonthDay } from '@/core/local-day';
-import { readBookkeepingState, subscribeBookkeepingStore } from '@/data/bookkeeping';
-import { isAutomatedWebDriver } from '@/ui/e2e-mode';
-import { useI18n } from '@/ui/use-i18n';
-import { studyRecordsOnDay } from '@/core/study';
-import { trainingSetsOnDay } from '@/core/training';
-import { formatKg, latestRecord, recordsOnDay } from '@/core/weight-stats';
 import {
   closeRecordSheet,
   getRecordSheetSnapshot,
@@ -27,13 +19,8 @@ import {
 import { RecordSheet } from '@/features/record/RecordSheet';
 import { useStudy } from '@/features/study/StudyProvider';
 import { useTraining } from '@/features/training/TrainingProvider';
-import { excludePending } from '@/features/weight/weight-copy';
 import { useWeight } from '@/features/weight/WeightProvider';
-import { executeParsedOmnibarIntent, StudioMatrixBentoCard } from '@/ui/CharioteerMobileCockpit';
-import type { OmnibarIntent } from '@/core/omnibar';
 import {
-  type NavBadgeTone,
-  NavGroupLabel,
   type NavIconKind,
   NavItem,
   ShellFrame,
@@ -43,35 +30,36 @@ import {
   useShellInset,
 } from '@/ui/chrome';
 import { DeletedRecordNotice } from '@/ui/deleted-record';
+import { Row, Stack } from '@/ui/layout';
 import { Text } from '@/ui/Text';
-import { theme } from '@/ui/theme';
 import { useTheme } from '@/ui/ThemeProvider';
-import { showToast } from '@/ui/toast';
-import {
-  WorkbenchCommandPalette,
-  WorkbenchScopeModal,
-  WorkbenchSidebarPanel,
-} from '@/ui/WorkbenchConsole';
+import { theme } from '@/ui/theme';
+import { useI18n } from '@/ui/use-i18n';
+
+const LazyStudioShellOverlays = lazy(() => import('./StudioShellOverlays'));
 
 const TABS: readonly {
-  id: 'today' | 'ledger' | 'study' | 'browser' | 'fitness' | 'assets' | 'trend' | 'timeline' | 'me';
-  href: '/' | '/ledger' | '/study' | '/browser' | '/fitness' | '/assets' | '/trend' | '/timeline' | '/me';
+  id: 'today' | 'assets' | 'trend' | 'timeline' | 'me' | 'ledger' | 'study' | 'browser' | 'fitness';
+  href: '/' | '/assets' | '/trend' | '/timeline' | '/me' | '/ledger' | '/study' | '/browser' | '/fitness';
   label: string;
   enLabel: string;
   icon: NavIconKind;
   shortcut: string;
-  core?: boolean;
+  core: boolean;
 }[] = [
   { id: 'today', href: '/', label: '今日', enLabel: 'Today', icon: 'today', shortcut: '⌘1', core: true },
   { id: 'assets', href: '/assets', label: '资产', enLabel: 'Assets', icon: 'assets', shortcut: '⌘2', core: true },
   { id: 'trend', href: '/trend', label: '趋势', enLabel: 'Trends', icon: 'trend', shortcut: '⌘3', core: true },
   { id: 'timeline', href: '/timeline', label: '时间线', enLabel: 'Timeline', icon: 'timeline', shortcut: '⌘4', core: true },
   { id: 'me', href: '/me', label: '我的', enLabel: 'Profile', icon: 'me', shortcut: '⌘5', core: true },
-  { id: 'ledger', href: '/ledger', label: '记账', enLabel: 'Ledger', icon: 'ledger', shortcut: '⌘6' },
-  { id: 'study', href: '/study', label: '学习角', enLabel: 'Academy', icon: 'study', shortcut: '⌘7' },
-  { id: 'browser', href: '/browser', label: '浏览器', enLabel: 'Browser', icon: 'browser', shortcut: '⌘8' },
-  { id: 'fitness', href: '/fitness', label: '健身', enLabel: 'Fitness', icon: 'fitness', shortcut: '⌘9' },
+  { id: 'ledger', href: '/ledger', label: '记账', enLabel: 'Ledger', icon: 'ledger', shortcut: '⌘6', core: false },
+  { id: 'study', href: '/study', label: '学习角', enLabel: 'Academy', icon: 'study', shortcut: '⌘7', core: false },
+  { id: 'browser', href: '/browser', label: '浏览器', enLabel: 'Browser', icon: 'browser', shortcut: '⌘8', core: false },
+  { id: 'fitness', href: '/fitness', label: '健身', enLabel: 'Fitness', icon: 'fitness', shortcut: '⌘9', core: false },
 ] as const;
+
+const CORE_TABS = TABS.filter((item) => item.core);
+const STUDIO_TABS = TABS.filter((item) => !item.core);
 
 type TabId = (typeof TABS)[number]['id'];
 
@@ -102,189 +90,117 @@ type CharioteerPluginRuntimeBridge = {
   executeCommand: (commandId: string) => boolean;
 };
 
-function useNavBadgeSnapshot() {
-  const { locale } = useI18n();
-  const [bkState, setBkState] = useState(readBookkeepingState);
-  useEffect(() => {
-    return subscribeBookkeepingStore(() => {
-      setBkState(readBookkeepingState());
-    });
-  }, []);
-
-  const weight = useWeight();
-  const training = useTraining();
-  const study = useStudy();
-
-  const accountingDay = computeLocalDay(new Date(), weight.timeZone, weight.daySwitch);
-  const countedWeights = excludePending(weight.records, weight.pendingDeleteIds);
-  const countedTraining = excludePending(training.sets, training.pendingDeleteIds);
-  const countedStudy = excludePending(study.records, study.pendingDeleteIds);
-
-  const todayWeights = recordsOnDay(countedWeights, accountingDay);
-  const todayTraining = trainingSetsOnDay(countedTraining, accountingDay);
-  const todayStudy = studyRecordsOnDay(countedStudy, accountingDay);
-  const lastWeight = latestRecord(countedWeights);
-
-  const weightLogged = todayWeights.length > 0;
-  const trainingLogged = todayTraining.length > 0;
-  const studyLogged = todayStudy.length > 0;
-  const loggedCount = (weightLogged ? 1 : 0) + (trainingLogged ? 1 : 0) + (studyLogged ? 1 : 0);
-
-  const todayBadge = loggedCount > 0 ? `${loggedCount}/3` : formatMonthDay(accountingDay);
-  const trendBadge = lastWeight ? `${formatKg(lastWeight.weightKg)}kg` : '⌘3';
-  const ledgerSummary = computeMonthlyBookkeepingSummary(bkState, accountingDay, 'pool');
-  const ledgerBadge =
-    ledgerSummary.totalExpenseCny > 0 ? `-¥${Math.round(ledgerSummary.totalExpenseCny)}` : '¥ 账本';
-  const assetsBadge = `¥${Math.round(bkState.wealthPlan.currentSavedCny / 10000)}w`;
-
-  const manifest = useMemo(
-    () =>
-      buildCharioteerPluginManifest({
-        today: todayBadge,
-        assets: assetsBadge,
-        trend: trendBadge,
-        timeline: locale === 'en' ? 'Log' : '台账',
-      }),
-    [assetsBadge, locale, todayBadge, trendBadge],
-  );
-
-  const badgeForTab = useCallback(
-    (tabId: TabId): { text: string; tone: NavBadgeTone } => {
-      if (tabId === 'today') {
-        return {
-          text: todayBadge,
-          tone: loggedCount === 3 ? 'live' : loggedCount > 0 ? 'alert' : 'neutral',
-        };
-      }
-      if (tabId === 'ledger') {
-        return {
-          text: ledgerBadge,
-          tone: ledgerSummary.isOverBudget ? 'alert' : 'live',
-        };
-      }
-      if (tabId === 'study') {
-        const todayMin = todayStudy.reduce((s, r) => s + r.durationMinutes, 0);
-        return {
-          text: todayMin > 0 ? `${todayMin}m` : '17 章',
-          tone: todayMin > 0 ? 'live' : 'alert',
-        };
-      }
-      if (tabId === 'browser') {
-        return {
-          text: '7 引擎',
-          tone: 'live',
-        };
-      }
-      if (tabId === 'fitness') {
-        return {
-          text: todayTraining.length > 0 ? `${todayTraining.length} 组` : '训练',
-          tone: todayTraining.length > 0 ? 'live' : 'alert',
-        };
-      }
-      if (tabId === 'trend') {
-        return {
-          text: trendBadge,
-          tone: lastWeight ? 'neutral' : 'shortcut',
-        };
-      }
-      if (tabId === 'assets') return { text: assetsBadge, tone: 'neutral' };
-      if (tabId === 'timeline') return { text: '⌘4', tone: 'shortcut' };
-      return { text: 'v1.0', tone: 'live' };
-    },
-    [
-      assetsBadge,
-      lastWeight,
-      ledgerBadge,
-      ledgerSummary.isOverBudget,
-      loggedCount,
-      todayBadge,
-      todayStudy,
-      todayTraining.length,
-      trendBadge,
-    ],
-  );
-
-  return {
-    weightLogged,
-    trainingLogged,
-    studyLogged,
-    timeZone: weight.timeZone,
-    manifest,
-    badgeForTab,
-  };
-}
-
 function ShellSidebarContent({
   current,
-  runtimeMode,
   onSelectTab,
   onOpenPalette,
-  onOpenScope,
 }: {
   current: TabId;
-  runtimeMode: RuntimeHostMode;
   onSelectTab: (tab: (typeof TABS)[number]) => void;
   onOpenPalette: () => void;
-  onOpenScope: () => void;
 }) {
-  const { locale, t } = useI18n();
-  const { weightLogged, trainingLogged, studyLogged, timeZone, badgeForTab } = useNavBadgeSnapshot();
-  const e2e = isAutomatedWebDriver();
-  const visibleTabs = e2e ? TABS.filter((item) => item.core) : TABS;
-
-  if (e2e) {
-    return (
-      <SidebarFrame
-        title={brand.webName}
-        footer={<Text variant="muted">{`${brand.webName} v1`}</Text>}
-      >
-        {visibleTabs.map((tab) => (
-          <NavItem
-            key={tab.id}
-            label={tab.label}
-            selected={current === tab.id}
-            onPress={() => onSelectTab(tab)}
-          />
-        ))}
-      </SidebarFrame>
-    );
-  }
+  const { color, scheme, toggleTheme } = useTheme();
+  const { locale, toggleLocale, t } = useI18n();
+  const isStudioRoute = STUDIO_TABS.some((item) => item.id === current);
+  const [manualExpanded, setManualExpanded] = useState(false);
+  const studioExpanded = isStudioRoute || manualExpanded;
 
   return (
     <SidebarFrame
-      title={brand.slug}
-      badgeLabel={runtimeMode === 'charioteer-host' ? 'Plugin' : `${brand.webName} OS`}
-      onQuickAction={() => openRecordSheet()}
-      onOpenPalette={onOpenPalette}
+      title={brand.webName}
       panel={
-        <WorkbenchSidebarPanel
-          mode={runtimeMode}
-          weightLogged={weightLogged}
-          trainingLogged={trainingLogged}
-          studyLogged={studyLogged}
-          timeZone={timeZone}
-          onQuickRecord={() => openRecordSheet()}
-          onOpenPalette={onOpenPalette}
-          onOpenScope={onOpenScope}
-        />
+        <Stack gap="xs">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={studioExpanded ? t('收起工作室', 'Collapse Studio') : t('展开工作室', 'Expand Studio')}
+            accessibilityState={{ expanded: studioExpanded }}
+            onPress={() => setManualExpanded((prev) => (isStudioRoute ? false : !prev))}
+            style={({ pressed }) => ({
+              minHeight: theme.layout.controlMini,
+              paddingHorizontal: theme.space.ms,
+              paddingVertical: theme.space.xs,
+              borderRadius: theme.radius.sm,
+              borderWidth: theme.border.width,
+              borderColor: isStudioRoute || studioExpanded ? color.accent : color.lineSoft,
+              backgroundColor: pressed ? color.pressed : color.surface,
+              justifyContent: 'center',
+            })}
+          >
+            <Row justify="between" align="center" gap="xs">
+              <Text variant="caption" style={{ fontWeight: theme.fontWeight.semibold }}>
+                {t('✦ 工作室', '✦ Studio')}
+              </Text>
+              <Text variant="caption" tone="muted">
+                {studioExpanded ? '▲' : '▼'}
+              </Text>
+            </Row>
+          </Pressable>
+          {studioExpanded ? (
+            <Stack gap="xs">
+              {STUDIO_TABS.map((tab) => (
+                <NavItem
+                  key={tab.id}
+                  label={locale === 'en' ? tab.enLabel : tab.label}
+                  selected={current === tab.id}
+                  onPress={() => onSelectTab(tab)}
+                />
+              ))}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('打开指令台', 'Open Command Palette')}
+                onPress={onOpenPalette}
+                style={({ pressed }) => ({
+                  minHeight: theme.layout.controlMini,
+                  paddingHorizontal: theme.space.md,
+                  borderRadius: theme.radius.sm,
+                  backgroundColor: pressed ? color.pressed : 'transparent',
+                  justifyContent: 'center',
+                })}
+              >
+                <Text variant="caption" tone="muted">
+                  {t('⌘P 指令台', '⌘P Palette')}
+                </Text>
+              </Pressable>
+            </Stack>
+          ) : null}
+        </Stack>
+      }
+      footer={
+        <Row justify="between" align="center" gap="xs" wrap>
+          <Text variant="muted">{`${brand.webName} v1`}</Text>
+          <Row gap="xs" align="center">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('切换主题', 'Toggle theme')}
+              onPress={toggleTheme}
+              style={{ paddingHorizontal: theme.space.xs, paddingVertical: theme.space.xs }}
+            >
+              <Text variant="caption" tone="muted">
+                {scheme === 'dark' ? t('☀ 暖色', '☀ Warm') : t('✦ 暗金', '✦ Gold')}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('切换语言', 'Switch language')}
+              onPress={toggleLocale}
+              style={{ paddingHorizontal: theme.space.xs, paddingVertical: theme.space.xs }}
+            >
+              <Text variant="caption" tone="muted">
+                {locale === 'zh' ? 'EN' : '中'}
+              </Text>
+            </Pressable>
+          </Row>
+        </Row>
       }
     >
-      <NavGroupLabel label={t('WORKBENCH · 核心视图', 'WORKBENCH · CORE VIEWS')} />
-      {visibleTabs.map((tab) => {
-        const badge = badgeForTab(tab.id);
-        const displayLabel = locale === 'en' ? tab.enLabel : tab.label;
-        return (
-          <NavItem
-            key={tab.id}
-            label={displayLabel}
-            icon={tab.icon}
-            badge={badge.text}
-            badgeTone={badge.tone}
-            selected={current === tab.id}
-            onPress={() => onSelectTab(tab)}
-          />
-        );
-      })}
+      {CORE_TABS.map((tab) => (
+        <NavItem
+          key={tab.id}
+          label={locale === 'en' ? tab.enLabel : tab.label}
+          selected={current === tab.id}
+          onPress={() => onSelectTab(tab)}
+        />
+      ))}
     </SidebarFrame>
   );
 }
@@ -305,72 +221,8 @@ function ShellDeletedRecordBanner() {
   );
 }
 
-function ShellCommandPaletteBridge({
-  visible,
-  mode,
-  manifest,
-  onClose,
-  onExecuteCommand,
-  onCopyManifest,
-}: {
-  visible: boolean;
-  mode: RuntimeHostMode;
-  manifest: CharioteerPluginManifest;
-  onClose: () => void;
-  onExecuteCommand: (cmd: CharioteerCommandContribution) => void;
-  onCopyManifest: () => void;
-}) {
-  const weight = useWeight();
-  const training = useTraining();
-  const study = useStudy();
-  const { t } = useI18n();
-
-  const handleExecuteOmnibar = useCallback(
-    (intent: OmnibarIntent) => {
-      onClose();
-      const accountingDay = computeLocalDay(new Date(), weight.timeZone, weight.daySwitch);
-      executeParsedOmnibarIntent(
-        intent,
-        accountingDay,
-        {
-          onSaveWeight: (kg) => void weight.saveWeight(kg),
-          onSaveWorkout: (input) => {
-            for (let i = 0; i < input.setsCount; i += 1) {
-              void training.saveSet({
-                exercise: input.exercise,
-                reps: input.reps,
-                weightKg: input.weightKg,
-                bandLevel: null,
-              });
-            }
-          },
-          onSaveStudy: (input) => void study.saveRecord(input),
-        },
-        t,
-      );
-    },
-    [onClose, study, t, training, weight],
-  );
-
-  return (
-    <WorkbenchCommandPalette
-      visible={visible}
-      mode={runtimeModeOrStandalone(mode)}
-      manifest={manifest}
-      onClose={onClose}
-      onExecuteCommand={onExecuteCommand}
-      onExecuteOmnibar={handleExecuteOmnibar}
-      onCopyManifest={onCopyManifest}
-    />
-  );
-}
-
-function runtimeModeOrStandalone(mode: RuntimeHostMode): RuntimeHostMode {
-  return mode;
-}
-
 export function AppShell({ children }: { children: ReactNode }) {
-  const { color, toggleTheme } = useTheme();
+  const { toggleTheme } = useTheme();
   const { locale, toggleLocale, t } = useI18n();
   const layout = useLayoutClass();
   const side = layout !== 'compact';
@@ -381,14 +233,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [studioDrawerOpen, setStudioDrawerOpen] = useState(false);
   const [hostAttached, setHostAttached] = useState(false);
   const current = armed && armed.route === routeTab ? armed.id : routeTab;
-  const e2e = isAutomatedWebDriver();
-  const mobilePrimaryIds: readonly TabId[] = ['today', 'ledger', 'study', 'assets', 'me'];
-  const mobileStudioIds: readonly TabId[] = ['fitness', 'browser', 'trend', 'timeline'];
-  const tabBarItems = e2e
-    ? TABS.filter((item) => item.core)
-    : TABS.filter((item) => mobilePrimaryIds.includes(item.id));
-  const studioDrawerItems = TABS.filter((item) => mobileStudioIds.includes(item.id));
-  const activeStudioTab = studioDrawerItems.find((item) => item.id === current) ?? null;
+  const activeStudioTab = STUDIO_TABS.find((item) => item.id === current) ?? null;
 
   const baseManifest = useMemo(
     () =>
@@ -557,6 +402,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           setPaletteOpen(false);
           return;
         }
+        if (studioDrawerOpen) {
+          event.preventDefault();
+          setStudioDrawerOpen(false);
+          return;
+        }
         if (getRecordSheetSnapshot().open) {
           event.preventDefault();
           closeRecordSheet();
@@ -633,22 +483,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       delete hostWindow.__viastelaDesktop;
       delete hostWindow.__charioteerPlugin;
     };
-  }, [baseManifest, executeCommandById, paletteOpen, runtimeMode, scopeOpen, toggleLocale, toggleTheme]);
+  }, [baseManifest, executeCommandById, paletteOpen, runtimeMode, scopeOpen, studioDrawerOpen, toggleLocale, toggleTheme]);
 
-  async function copyPluginManifest() {
-    const json = JSON.stringify(baseManifest, null, 2);
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
-      await navigator.clipboard.writeText(json);
-      showToast({
-        text: t(
-          '已复制星途工作台配置清单',
-          'Copied workbench manifest',
-        ),
-      });
-      setPaletteOpen(false);
-      setScopeOpen(false);
-    }
-  }
+  const shouldMountOverlays = studioDrawerOpen || paletteOpen || scopeOpen;
 
   return (
     <ShellFrame
@@ -656,161 +493,61 @@ export function AppShell({ children }: { children: ReactNode }) {
         side ? (
           <ShellSidebarContent
             current={current}
-            runtimeMode={runtimeMode}
             onSelectTab={go}
             onOpenPalette={() => setPaletteOpen(true)}
-            onOpenScope={() => setScopeOpen(true)}
           />
         ) : null
       }
       bar={
         side ? null : (
           <TabBar>
-            {tabBarItems.map((tab) => (
+            {CORE_TABS.map((tab) => (
               <NavItem
                 key={tab.id}
                 placement="tab"
-                icon={tab.icon}
                 label={locale === 'en' ? tab.enLabel : tab.label}
                 selected={current === tab.id}
                 onPress={() => go(tab)}
               />
             ))}
-            {!e2e ? (
-              <NavItem
-                placement="tab"
-                icon={activeStudioTab ? activeStudioTab.icon : 'trend'}
-                label={
-                  activeStudioTab
-                    ? `✦ ${locale === 'en' ? activeStudioTab.enLabel : activeStudioTab.label}`
-                    : t('✦ 工作室', '✦ Studio')
-                }
-                selected={Boolean(activeStudioTab) || studioDrawerOpen}
-                onPress={() => setStudioDrawerOpen((open) => !open)}
-              />
-            ) : null}
+            <NavItem
+              placement="tab"
+              allowRepeatPress
+              label={
+                activeStudioTab
+                  ? `✦ ${locale === 'en' ? activeStudioTab.enLabel : activeStudioTab.label}`
+                  : t('工作室', 'Studio')
+              }
+              selected={Boolean(activeStudioTab) || studioDrawerOpen}
+              onPress={() => setStudioDrawerOpen((open) => !open)}
+            />
           </TabBar>
         )
       }
     >
       {children}
-      {!side && !e2e && studioDrawerOpen ? (
-        <Modal
-          visible={studioDrawerOpen}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setStudioDrawerOpen(false)}
-        >
-          <View style={{ flex: 1, justifyContent: 'flex-end' }}>
-            <Pressable
-              style={{
-                position: 'absolute',
-                top: 0,
-                right: 0,
-                bottom: 0,
-                left: 0,
-                backgroundColor: color.overlay,
-              }}
-              onPress={() => setStudioDrawerOpen(false)}
-            />
-            <View
-              style={{
-                // Same stacking fix as Sheet: the absolute backdrop paints above a static sibling.
-                position: 'relative',
-                zIndex: 1,
-                backgroundColor: color.card,
-                borderTopLeftRadius: theme.radius.sheet,
-                borderTopRightRadius: theme.radius.sheet,
-                borderTopWidth: theme.border.width,
-                borderColor: color.line,
-                padding: theme.space.md,
-                paddingBottom: theme.space.xl,
-                gap: theme.space.sm,
-              }}
-            >
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Text variant="label" style={{ fontWeight: theme.fontWeight.semibold }}>
-                  {t('✦ 星途专业工作室矩阵 · Studio Drawer', '✦ Studio Workbench Drawer')}
-                </Text>
-                <Pressable
-                  onPress={() => setStudioDrawerOpen(false)}
-                  style={{ paddingHorizontal: theme.space.sm, paddingVertical: theme.space.xs }}
-                >
-                  <Text variant="caption" tone="muted">
-                    {t('收起 ✕', 'Close ✕')}
-                  </Text>
-                </Pressable>
-              </View>
-              <StudioMatrixBentoCard
-                onSelectHref={(href) => {
-                  setStudioDrawerOpen(false);
-                  const target = TABS.find((tab) => tab.href === href);
-                  if (target) go(target);
-                }}
-              />
-              <View style={{ flexDirection: 'row', gap: theme.space.sm }}>
-                <Pressable
-                  onPress={() => {
-                    setStudioDrawerOpen(false);
-                    openRecordSheet();
-                  }}
-                  style={{
-                    flex: 1,
-                    paddingVertical: theme.space.sm,
-                    borderRadius: theme.radius.pill,
-                    borderWidth: theme.border.width,
-                    borderColor: color.accent,
-                    backgroundColor: color.accentSoft,
-                    alignItems: 'center',
-                  }}
-                >
-                  <Text variant="caption" style={{ color: color.accent, fontWeight: theme.fontWeight.semibold }}>
-                    {t('＋ 快速记录面板 (⌘K)', '＋ Quick Log (⌘K)')}
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    setStudioDrawerOpen(false);
-                    setPaletteOpen(true);
-                  }}
-                  style={{
-                    flex: 1,
-                    paddingVertical: theme.space.sm,
-                    borderRadius: theme.radius.pill,
-                    borderWidth: theme.border.width,
-                    borderColor: color.line,
-                    backgroundColor: color.surface,
-                    alignItems: 'center',
-                  }}
-                >
-                  <Text variant="caption" style={{ fontWeight: theme.fontWeight.semibold }}>
-                    {t('⌘P 4D 自然语言指令台', '⌘P 4D Omnibar Palette')}
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-          </View>
-        </Modal>
+      {shouldMountOverlays ? (
+        <Suspense fallback={<View />}>
+          <LazyStudioShellOverlays
+            studioDrawerOpen={!side && studioDrawerOpen}
+            paletteOpen={paletteOpen}
+            scopeOpen={scopeOpen}
+            runtimeMode={runtimeMode}
+            onCloseStudioDrawer={() => setStudioDrawerOpen(false)}
+            onOpenPalette={() => setPaletteOpen(true)}
+            onClosePalette={() => setPaletteOpen(false)}
+            onCloseScope={() => setScopeOpen(false)}
+            onNavigateHref={(href) => {
+              const target = TABS.find((tab) => tab.href === href);
+              if (target) go(target);
+            }}
+            onExecuteCommandId={(commandId) => {
+              executeCommandById(commandId);
+            }}
+          />
+        </Suspense>
       ) : null}
       <RecordSheet />
-      <ShellCommandPaletteBridge
-        visible={paletteOpen}
-        mode={runtimeMode}
-        manifest={baseManifest}
-        onClose={() => setPaletteOpen(false)}
-        onExecuteCommand={(cmd: CharioteerCommandContribution) => {
-          setPaletteOpen(false);
-          executeCommandById(cmd.id);
-        }}
-        onCopyManifest={() => void copyPluginManifest()}
-      />
-      <WorkbenchScopeModal
-        visible={scopeOpen}
-        mode={runtimeMode}
-        manifest={baseManifest}
-        onClose={() => setScopeOpen(false)}
-        onCopyManifest={() => void copyPluginManifest()}
-      />
       <ShellDeletedRecordBanner />
     </ShellFrame>
   );

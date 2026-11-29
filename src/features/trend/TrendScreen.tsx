@@ -1,10 +1,7 @@
-import { Fragment, useEffect, useState } from 'react';
-import { Platform, View } from 'react-native';
+import { Fragment, lazy, Suspense, useEffect, useState } from 'react';
 
-import { computeCrossModuleCorrelations } from '@/core/correlation-insights';
 import { computeLocalDay, formatClock, formatMonthDay, weekdayLabel } from '@/core/local-day';
 import { formatKg, summarizeWindow } from '@/core/weight-stats';
-import { readBookkeepingState } from '@/data/bookkeeping';
 import { useRefreshOnFocus } from '@/data/refresh-on-focus';
 import { openRecordSheet } from '@/features/record/record-sheet-store';
 import { useShellInset } from '@/features/shell/AppShell';
@@ -18,23 +15,17 @@ import { Card } from '@/ui/Card';
 import { weightAxis } from '@/ui/chart-ticks';
 import { useLayoutClass } from '@/ui/chrome';
 import { Content } from '@/ui/Content';
-import { isAutomatedWebDriver } from '@/ui/e2e-mode';
 import { EmptyState } from '@/ui/EmptyState';
 import { Callout, Columns, Divider, Row, ScreenHeader, Stack } from '@/ui/layout';
-import { LifeMilestonesOkrHub } from '@/ui/LifeMilestonesOkrHub';
 import { LineChart } from '@/ui/LineChart';
 import { Screen } from '@/ui/Screen';
 import { Text } from '@/ui/Text';
-import { useTheme } from '@/ui/ThemeProvider';
 import { theme } from '@/ui/theme';
-import { useI18n } from '@/ui/use-i18n';
-import {
-  CockpitHeaderBar,
-  CockpitPillButton,
-  TagChip,
-} from '@/ui/WorkbenchConsole';
+import { StudioLoadingFallback, StudioSectionToggle } from '@/ui/WorkbenchPills';
 
 import { chartSeries } from './chart-model';
+
+const LazyTrendStudioPanel = lazy(() => import('./TrendStudioPanel'));
 
 function shortWeekday(localDay: string): string {
   return weekdayLabel(localDay).replace('星期', '周');
@@ -46,11 +37,9 @@ export function TrendScreen() {
   const study = useOptionalStudy();
   const inset = useShellInset();
   const layout = useLayoutClass();
-  const { color } = useTheme();
-  const { t } = useI18n();
   const [now, setNow] = useState(() => new Date());
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
-  const e2e = isAutomatedWebDriver();
+  const [studioExpanded, setStudioExpanded] = useState(false);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 30_000);
@@ -63,15 +52,6 @@ export function TrendScreen() {
   const counted = excludePending(records, pendingDeleteIds);
   const countedTraining = excludePending(training?.sets ?? [], training?.pendingDeleteIds ?? new Set());
   const countedStudy = excludePending(study?.records ?? [], study?.pendingDeleteIds ?? new Set());
-  const totalStudyMins = countedStudy.reduce((sum, item) => sum + item.durationMinutes, 0);
-  const correlations = computeCrossModuleCorrelations({
-    endDay,
-    windowDays: 14,
-    weights: counted,
-    trainingSets: countedTraining,
-    studyRecords: countedStudy,
-    transactions: readBookkeepingState().transactions,
-  });
   const days = [...summarizeWindow(counted, endDay)].reverse();
   const series = chartSeries(counted, endDay);
   const startLabel = formatMonthDay(series.startDay);
@@ -86,60 +66,21 @@ export function TrendScreen() {
   const meanRaw =
     rawValues.length > 0 ? rawValues.reduce((sum, value) => sum + value, 0) / rawValues.length : null;
 
-  const activeIdx =
-    selectedDay !== null
-      ? Math.max(0, series.points.findIndex((point) => point.id === selectedDay))
-      : series.points.length - 1;
-  const activePoint = series.points[activeIdx] ?? null;
-
   const minPoint =
     series.points.length > 0
       ? series.points.reduce((best, cur) => (cur.raw < best.raw ? cur : best), series.points[0]!)
       : null;
 
-  const openDesktopBridge = (action: 'palette' | 'scope') => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
-    const bridge = (
-      window as unknown as {
-        __viastelaDesktop?: {
-          openCommandPalette?: () => void;
-          openScopeModal?: () => void;
-        };
-      }
-    ).__viastelaDesktop;
-    if (action === 'palette') bridge?.openCommandPalette?.();
-    else bridge?.openScopeModal?.();
-  };
-
   return (
     <Screen>
       <Content width="wide" inset={inset}>
         <ScreenHeader
-          kicker={e2e ? '趋势' : t('趋势', 'Trends')}
-          title={e2e ? '近 7 日' : t('近 7 日', 'Last 7 Days')}
-          trailing={
-            !e2e && layout !== 'compact' ? (
-              <CockpitHeaderBar
-                hudText={
-                  activePoint
-                    ? `${formatMonthDay(activePoint.id)} · ${formatKg(activePoint.raw)} kg`
-                    : `${startLabel} — ${endLabel}`
-                }
-                onOpenRecord={() => openRecordSheet()}
-                onOpenPalette={() => openDesktopBridge('palette')}
-                onOpenScope={() => openDesktopBridge('scope')}
-              />
-            ) : undefined
-          }
+          kicker="趋势"
+          title="近 7 日"
           subtitle={{
             failed: refreshError,
             refreshing,
-            description: e2e
-              ? '均重用每天最早的一笔。同一天更晚的记录是复测，不进均重。'
-              : t(
-                  '均重用每天最早的一笔。同一天更晚的记录是复测，不进均重。',
-                  'Rolling average uses the earliest weigh-in of each day; later entries are re-checks.',
-                ),
+            description: '均重用每天最早的一笔。同一天更晚的记录是复测，不进均重。',
             timeZone,
             onRetry: () => void reload(),
           }}
@@ -147,7 +88,7 @@ export function TrendScreen() {
         {loadError ? (
           <Callout
             message={loadError}
-            action={<Button label={e2e ? '重试' : t('重试', 'Retry')} variant="secondary" onPress={() => void reload()} />}
+            action={<Button label="重试" variant="secondary" onPress={() => void reload()} />}
           />
         ) : null}
 
@@ -235,65 +176,23 @@ export function TrendScreen() {
           }
         />
 
-        {!e2e ? (
-          <>
-            <Card>
-              <Stack gap="sm">
-                <Row justify="between" align="center" gap="sm" wrap>
-                  <Row gap="sm" align="center" wrap>
-                    <Text variant="label" style={{ fontWeight: theme.fontWeight.semibold }}>
-                      {t('4D 跨维相关性洞察引擎 (Body × Workout × Focus × Spend)', '4D Cross-Module Correlation Engine')}
-                    </Text>
-                    <TagChip label={`晨重 ${counted.length} 笔`} tone="owner" />
-                    <TagChip label={`训练 ${countedTraining.length} 组`} tone="exec" />
-                    <TagChip label={`专注 ${totalStudyMins} min`} tone="pod" />
-                  </Row>
-                  {minPoint ? (
-                    <CockpitPillButton
-                      label={`定位最低点 ${formatKg(minPoint.raw)} kg`}
-                      onPress={() => setSelectedDay(minPoint.id)}
-                    />
-                  ) : null}
-                </Row>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm }}>
-                  {correlations.cards.map((card) => (
-                    <View
-                      key={card.id}
-                      style={{
-                        flexGrow: 1,
-                        flexBasis: theme.layout.sidebar,
-                        padding: theme.space.sm,
-                        borderRadius: theme.radius.sm,
-                        borderWidth: theme.border.width,
-                        borderColor: color.lineSoft,
-                        backgroundColor: color.surface,
-                        gap: theme.space.xs,
-                      }}
-                    >
-                      <Row justify="between" align="center" gap="xs">
-                        <Text variant="caption" style={{ fontWeight: theme.fontWeight.semibold }}>
-                          {t(card.titleZh, card.titleEn)}
-                        </Text>
-                        <TagChip
-                          label={card.metricBadge}
-                          tone={card.tone}
-                        />
-                      </Row>
-                      <Text variant="caption" tone="muted">
-                        {t(card.detailZh, card.detailEn)}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              </Stack>
-            </Card>
-            <LifeMilestonesOkrHub
-              localDay={endDay}
-              latestWeightKg={counted[0]?.weightKg ?? null}
-              totalWorkoutSets={countedTraining.length}
-              totalStudyHours={totalStudyMins / 60}
+        <StudioSectionToggle
+          title="4D 跨维相关性洞察与年度 OKR 星图"
+          badge={`训练 ${countedTraining.length} 组`}
+          expanded={studioExpanded}
+          onToggle={() => setStudioExpanded((prev) => !prev)}
+        />
+        {studioExpanded ? (
+          <Suspense fallback={<StudioLoadingFallback />}>
+            <LazyTrendStudioPanel
+              endDay={endDay}
+              weights={counted}
+              trainingSets={countedTraining}
+              studyRecords={countedStudy}
+              minPoint={minPoint}
+              onSelectPointId={setSelectedDay}
             />
-          </>
+          </Suspense>
         ) : null}
       </Content>
     </Screen>

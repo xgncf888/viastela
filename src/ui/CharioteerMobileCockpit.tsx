@@ -15,7 +15,7 @@ import { Text } from './Text';
 import { theme } from './theme';
 import { useTheme } from './ThemeProvider';
 import { showToast } from './toast';
-import { StudioMatrixBentoCard } from './IsometricStudioStage';
+import { StudioMatrixBentoCard } from './StudioMatrixBentoCard';
 import { useI18n } from './use-i18n';
 
 export type MobileLifeScope = 'all' | 'body' | 'ledger' | 'study';
@@ -748,7 +748,7 @@ export function CharioteerMobileCockpit({
   );
 }
 
-export { StudioMatrixBentoCard } from './IsometricStudioStage';
+export { StudioMatrixBentoCard } from './StudioMatrixBentoCard';
 const styles = StyleSheet.create({
   container: {
     gap: 8,

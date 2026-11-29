@@ -1,7 +1,6 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
-import { Platform, Pressable, View } from 'react-native';
+import { Fragment, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Pressable, View } from 'react-native';
 
-import { detectRuntimeHostMode } from '@/core/charioteer-plugin';
 import {
   computeLocalDay,
   formatClock,
@@ -30,14 +29,10 @@ import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { useLayoutClass } from '@/ui/chrome';
 import { Content } from '@/ui/Content';
-import { isAutomatedWebDriver } from '@/ui/e2e-mode';
 import { crayonboxUri, CRAYON_TODAY_EMPTY } from '@/ui/crayonbox';
 import { EmptyState } from '@/ui/EmptyState';
 import { Divider, Row, ScreenHeader, Stack } from '@/ui/layout';
-import { LifeMilestonesOkrHub } from '@/ui/LifeMilestonesOkrHub';
-import { LifeSynergyPlaygroundHub } from '@/ui/LifeSynergyPlaygroundHub';
 import { LoadingRegion } from '@/ui/LoadingRegion';
-import { OneTapSmartFlowCard } from '@/ui/OneTapSmartFlowCard';
 import { Screen } from '@/ui/Screen';
 import { SetRow } from '@/ui/SetRow';
 import { skeletonHiddenProps, SkeletonDisplay, SkeletonLedger, SkeletonText } from '@/ui/Skeleton';
@@ -45,26 +40,18 @@ import { CardRow, StatusCard } from '@/ui/StatusCard';
 import { Text } from '@/ui/Text';
 import { useTheme } from '@/ui/ThemeProvider';
 import { theme } from '@/ui/theme';
-import { TimeBlockMasteryHub } from '@/ui/TimeBlockMasteryHub';
-import { useI18n } from '@/ui/use-i18n';
 import { useLoadGate } from '@/ui/use-load-gate';
-import { WearableSyncHub } from '@/ui/WearableSyncHub';
-import {
-  CockpitHeaderBar,
-  CockpitPillButton,
-  type SpatialModuleFilter,
-  TagChip,
-  WorkbenchConsoleCard,
-} from '@/ui/WorkbenchConsole';
+import { StudioLoadingFallback, StudioSectionToggle } from '@/ui/WorkbenchPills';
+
+const LazyTodayStudioPanel = lazy(() => import('./TodayStudioPanel'));
 
 function shortWeekday(localDay: string): string {
   return weekdayLabel(localDay).replace('星期', '周');
 }
 
-function nightLine(daySwitch: string, t?: (zh: string, en: string) => string): string {
+function nightLine(daySwitch: string): string {
   const { hour } = parseDaySwitch(daySwitch);
-  const zh = `凌晨 ${hour} 点前的记录算作前一天`;
-  return t ? t(zh, `Entries before 0${hour}:00 count toward yesterday`) : zh;
+  return `凌晨 ${hour} 点前的记录算作前一天`;
 }
 
 export function TodayScreen() {
@@ -89,16 +76,12 @@ export function TodayScreen() {
   const study = useStudy();
   const inset = useShellInset();
   const layout = useLayoutClass();
-  const { color, scheme, toggleTheme } = useTheme();
-  const { locale, toggleLocale, t } = useI18n();
   const [now, setNow] = useState(() => new Date());
   const [trainingDetail, setTrainingDetail] = useState(false);
   const [studyOpen, setStudyOpen] = useState(false);
-  const [showClassicLedger, setShowClassicLedger] = useState(() => Platform.OS !== 'web');
+  const [studioExpanded, setStudioExpanded] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [activeModuleFilter, setActiveModuleFilter] = useState<SpatialModuleFilter>('all');
   const weightGate = useLoadGate(!ready, loadAttempt);
-  const e2e = isAutomatedWebDriver();
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 30_000);
@@ -120,20 +103,8 @@ export function TodayScreen() {
   const trainingToday = trainingSetsOnDay(countedTraining, accounting);
   const studyToday = studyRecordsOnDay(countedStudy, accounting);
   const readout = todayReadout(ready, today.length, last !== null);
-  const trainingTitle = beforeSwitch
-    ? e2e
-      ? `${formatMonthDay(accounting)}的训练`
-      : t(`${formatMonthDay(accounting)}的训练`, `${formatMonthDay(accounting)} Workout`)
-    : e2e
-      ? '今天的训练'
-      : t('今天的训练', "Today's Workout");
-  const studyTitle = beforeSwitch
-    ? e2e
-      ? `${formatMonthDay(accounting)}的学习`
-      : t(`${formatMonthDay(accounting)}的学习`, `${formatMonthDay(accounting)} Study`)
-    : e2e
-      ? '今天的学习'
-      : t('今天的学习', "Today's Study");
+  const trainingTitle = beforeSwitch ? `${formatMonthDay(accounting)}的训练` : '今天的训练';
+  const studyTitle = beforeSwitch ? `${formatMonthDay(accounting)}的学习` : '今天的学习';
   const allLogged = visibleToday.length > 0 && trainingToday.length > 0 && studyToday.length > 0;
   const expiredBanner =
     needsReauth && unsavedRecordCount([failedIds, training.failedIds, study.failedIds]) > 0 ? (
@@ -145,316 +116,25 @@ export function TodayScreen() {
   const loggedCount =
     (visibleToday.length > 0 ? 1 : 0) + (trainingToday.length > 0 ? 1 : 0) + (studyToday.length > 0 ? 1 : 0);
 
-  if (e2e) {
-    return (
-      <Screen>
-        <Content width="wide" inset={inset}>
-          {expiredBanner}
-          <ScreenHeader
-            kicker="今日"
-            title={`${formatMonthDay(accounting)} ${shortWeekday(accounting)}`}
-            trailing={layout === 'compact' ? <BrandMark /> : undefined}
-            subtitle={{
-              failed: refreshError || training.refreshError || study.refreshError,
-              refreshing: refreshing || training.refreshing || study.refreshing,
-              hint: beforeSwitch ? nightLine(daySwitch) : null,
-              description: allLogged ? '今天都记完了' : null,
-              timeZone,
-              onRetry: () => {
-                void reload();
-                void training.reload();
-                void study.reload();
-              },
-            }}
-          />
-
-          <Stack gap="md">
-            <AverageBlock
-              records={counted}
-              endDay={accounting}
-              ready={ready}
-              failed={loadError !== null}
-              showSkeleton={weightGate.showSkeleton}
-              timedOut={weightGate.timedOut}
-            />
-            <RecordEntry />
-            <MonthEndNotice timeZone={timeZone} />
-            <LoadingRegion
-              name="今日"
-              loading={!ready}
-              error={loadError !== null}
-              onRetry={() => {
-                setLoadAttempt((current) => current + 1);
-                void reload();
-              }}
-              skeleton={
-                <Stack gap="sm">
-                  <Divider />
-                  <SkeletonLedger lines={3} />
-                </Stack>
-              }
-            >
-              <Stack gap="md">
-                <View testID="today-records">
-                  <Stack gap="sm">
-                    <Row justify="between" align="center" gap="sm">
-                      <Row gap="sm" align="center">
-                        <Text variant="heading">{beforeSwitch ? `${formatMonthDay(accounting)}的记录` : '今天的记录'}</Text>
-                        {loggedCount > 0 ? (
-                          <Text variant="label">{allLogged ? '今天都记完了' : `已记 ${loggedCount}/3`}</Text>
-                        ) : null}
-                      </Row>
-                      {last && today.length > 0 ? (
-                        <Button
-                          label={`再记 ${formatKg(last.weightKg)} kg`}
-                          variant="secondary"
-                          onPress={() => openRecordSheet(last.weightKg)}
-                        />
-                      ) : null}
-                    </Row>
-                    <Divider />
-                    {readout.firstRecord ? (
-                      <EmptyState
-                        title={readout.firstRecord}
-                        description="记下体重后，这里会显示近 7 日均重。"
-                        action={<Button label="记录" variant="secondary" onPress={() => openRecordSheet()} />}
-                      />
-                    ) : null}
-                    {today.length === 0 && last ? (
-                      <EmptyState
-                        title="今天还没有记录"
-                        description="再记会带上上次的体重，点保存后才会写入。"
-                        illustration={{ uri: crayonboxUri(CRAYON_TODAY_EMPTY) }}
-                        action={
-                          <Button
-                            label={`再记 ${formatKg(last.weightKg)} kg`}
-                            variant="secondary"
-                            onPress={() => openRecordSheet(last.weightKg)}
-                          />
-                        }
-                      />
-                    ) : null}
-                    {visibleToday.map((record, index) => {
-                      const failed = failedIds.has(record.id);
-                      return (
-                        <Fragment key={record.id}>
-                          {index > 0 ? <Divider /> : null}
-                          <Stack gap="xs">
-                            <Row justify="between" align="center" gap="sm">
-                              <Row gap="md" align="center">
-                                <Text variant="label">{weighInLabel(index)}</Text>
-                                <Text variant="body">
-                                  {formatKg(record.weightKg)} kg · {formatClock(record.recordedAt, record.tz)}
-                                </Text>
-                              </Row>
-                              {failed ? null : (
-                                <Button label="删除" variant="ghost" onPress={() => scheduleDelete(record.id)} />
-                              )}
-                            </Row>
-                            {failed ? (
-                              <FailedSaveRow
-                                onRetry={() => void retry(record.id)}
-                                onDismiss={() => dismiss(record.id)}
-                              />
-                            ) : null}
-                          </Stack>
-                        </Fragment>
-                      );
-                    })}
-                  </Stack>
-                </View>
-
-                {layout === 'expanded' ? (
-                  <WeeklyRhythmCard
-                    endDay={accounting}
-                    weightRecords={counted}
-                    trainingSets={countedTraining}
-                    studyRecords={countedStudy}
-                  />
-                ) : null}
-              </Stack>
-            </LoadingRegion>
-          </Stack>
-
-          <CardRow>
-            <WeightColumn
-              ready={ready}
-              failed={loadError !== null}
-              showSkeleton={weightGate.showSkeleton}
-              timedOut={weightGate.timedOut}
-              recorded={visibleToday.length > 0}
-              summary={visibleToday[0] ? `${formatKg(visibleToday[0].weightKg)} kg` : '未记录'}
-              hint={visibleToday[0] ? formatClock(visibleToday[0].recordedAt, visibleToday[0].tz) : undefined}
-            />
-            <Stack gap="sm">
-              <Text variant="heading">{trainingTitle}</Text>
-              <LoadingRegion
-                name="训练记录"
-                loading={!training.ready}
-                error={training.loadError !== null}
-                onRetry={() => void training.reload()}
-                skeleton={
-                  <Card>
-                    <SkeletonText lines={2} />
-                  </Card>
-                }
-              >
-                {trainingToday.length === 0 ? (
-                  <StatusCard summary="未记录" actionLabel="记一笔" onAction={() => openRecordSheet(undefined, 'training')} />
-                ) : (
-                  <StatusCard
-                    summary={trainingDaySummary(trainingToday)}
-                    hint={trainingDetail ? '收起' : '查看每组'}
-                    onPress={() => setTrainingDetail((open) => !open)}
-                  />
-                )}
-              </LoadingRegion>
-            </Stack>
-            <Stack gap="sm">
-              <Text variant="heading">{studyTitle}</Text>
-              <LoadingRegion
-                name="学习记录"
-                loading={!study.ready}
-                error={study.loadError !== null}
-                onRetry={() => void study.reload()}
-                skeleton={
-                  <Card>
-                    <SkeletonText lines={2} />
-                  </Card>
-                }
-              >
-                {studyToday.length === 0 ? (
-                  <StatusCard summary="未记录" actionLabel="记一笔" onAction={() => openRecordSheet(undefined, 'study')} />
-                ) : (
-                  <StatusCard
-                    summary={studyDaySummary(studyToday)}
-                    hint={studyOpen ? '收起' : '查看记录'}
-                    onPress={() => setStudyOpen((open) => !open)}
-                  />
-                )}
-              </LoadingRegion>
-            </Stack>
-          </CardRow>
-
-          {trainingDetail
-            ? trainingToday.map((set) => {
-                const failed = training.failedIds.has(set.id);
-                return (
-                  <SetRow
-                    key={set.id}
-                    title={set.exercise}
-                    detail={`${set.reps} 次 · ${formatTrainingLoad(set)}`}
-                    onDelete={failed ? undefined : () => training.scheduleDelete(set.id)}
-                  >
-                    {failed ? (
-                      <FailedSaveRow
-                        onRetry={() => void training.retry(set.id)}
-                        onDismiss={() => training.dismiss(set.id)}
-                      />
-                    ) : null}
-                  </SetRow>
-                );
-              })
-            : null}
-          {studyOpen
-            ? studyToday.map((record) => {
-                const failed = study.failedIds.has(record.id);
-                return (
-                  <SetRow
-                    key={record.id}
-                    title={record.topic}
-                    detail={studyDetail(record)}
-                    onDelete={failed ? undefined : () => study.scheduleDelete(record.id)}
-                  >
-                    {failed ? (
-                      <FailedSaveRow
-                        onRetry={() => void study.retry(record.id)}
-                        onDismiss={() => study.dismiss(record.id)}
-                      />
-                    ) : null}
-                  </SetRow>
-                );
-              })
-            : null}
-        </Content>
-      </Screen>
-    );
-  }
-
-  const activeWeightDays = Array.from({ length: 7 }, (_, index) => {
-    const dayKey = shiftLocalDay(accounting, -(6 - index));
-    return recordsOnDay(counted, dayKey).length > 0 ? 1 : 0;
-  }).reduce<number>((sum, val) => sum + val, 0);
-
   const trainingVolumeKg = trainingToday.reduce(
     (sum, item) => sum + (item.weightKg ?? 0) * item.reps,
     0,
   );
   const studyMinutesToday = studyToday.reduce((sum, item) => sum + item.durationMinutes, 0);
 
-  const hostMode =
-    Platform.OS === 'web' && typeof window !== 'undefined'
-      ? detectRuntimeHostMode({
-          hasHostGlobal: Boolean(
-            (window as unknown as { __charioteerHost?: unknown }).__charioteerHost,
-          ),
-          search: window.location?.search ?? '',
-        })
-      : 'standalone';
-
-  const openDesktopBridge = (action: 'palette' | 'scope') => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
-    const bridge = (
-      window as unknown as {
-        __viastelaDesktop?: {
-          openCommandPalette?: () => void;
-          openScopeModal?: () => void;
-        };
-      }
-    ).__viastelaDesktop;
-    if (action === 'palette') bridge?.openCommandPalette?.();
-    else bridge?.openScopeModal?.();
-  };
-
-  const hudSummary = `${last ? `${formatKg(last.weightKg)} kg · ` : ''}${t(`${loggedCount}/3 已记`, `${loggedCount}/3 Logged`)}`;
-
   return (
     <Screen>
       <Content width="wide" inset={inset}>
         {expiredBanner}
         <ScreenHeader
-          kicker={t('今日', 'Today')}
+          kicker="今日"
           title={`${formatMonthDay(accounting)} ${shortWeekday(accounting)}`}
-          trailing={
-            layout === 'compact' ? (
-              <Row gap="xs" align="center">
-                <CockpitPillButton
-                  label={scheme === 'dark' ? '✦' : '☀'}
-                  accessibilityLabel={t('切换主题', 'Toggle theme')}
-                  onPress={toggleTheme}
-                />
-                <CockpitPillButton
-                  label={locale === 'zh' ? 'EN' : '中'}
-                  accessibilityLabel={t('切换语言', 'Switch language')}
-                  onPress={toggleLocale}
-                />
-                <BrandMark />
-              </Row>
-            ) : (
-              <CockpitHeaderBar
-                mode={hostMode}
-                hudText={hudSummary}
-                onOpenRecord={() => openRecordSheet(last?.weightKg)}
-                onOpenPalette={() => openDesktopBridge('palette')}
-                onOpenScope={() => openDesktopBridge('scope')}
-              />
-            )
-          }
+          trailing={layout === 'compact' ? <BrandMark /> : undefined}
           subtitle={{
             failed: refreshError || training.refreshError || study.refreshError,
             refreshing: refreshing || training.refreshing || study.refreshing,
-            hint: beforeSwitch ? nightLine(daySwitch, t) : null,
-            description: allLogged ? t('今天都记完了', 'All 3 daily core logs completed') : null,
+            hint: beforeSwitch ? nightLine(daySwitch) : null,
+            description: allLogged ? '今天都记完了' : null,
             timeZone,
             onRetry: () => {
               void reload();
@@ -465,343 +145,239 @@ export function TodayScreen() {
         />
 
         <Stack gap="md">
-          <WorkbenchConsoleCard
-            mode={hostMode}
-            localDay={accounting}
-            latestWeightKg={last?.weightKg ?? null}
-            loggedCount={loggedCount}
-            activeWeightDays={activeWeightDays}
-            trainingSetsCount={trainingToday.length}
-            trainingVolumeKg={trainingVolumeKg}
-            studyMinutes={studyMinutesToday}
-            studyCount={studyToday.length}
-            activeModuleFilter={activeModuleFilter}
-            onSelectModuleFilter={setActiveModuleFilter}
-            onQuickWeight={() => openRecordSheet(last?.weightKg, 'weight')}
-            onQuickTraining={() => openRecordSheet(undefined, 'training')}
-            onQuickStudy={() => openRecordSheet(undefined, 'study')}
-            onQuickJournal={() => openRecordSheet(undefined, 'block')}
-            onOpenScope={() => openDesktopBridge('scope')}
-            onInstantSaveWeight={(kg) => void saveWeight(kg)}
-            onInstantSaveStudy={(input) =>
-              study.saveRecord({
-                topic: input.subject,
-                durationMinutes: input.durationMinutes,
-                note: input.note,
-              })
-            }
-            onInstantSaveWorkout={(input) =>
-              void training.saveSet({
-                exercise: input.exercise,
-                reps: input.reps,
-                weightKg: input.weightKg,
-                bandLevel: null,
-              })
-            }
+          <AverageBlock
+            records={counted}
+            endDay={accounting}
+            ready={ready}
+            failed={loadError !== null}
+            showSkeleton={weightGate.showSkeleton}
+            timedOut={weightGate.timedOut}
           />
-
+          <RecordEntry />
           <MonthEndNotice timeZone={timeZone} />
-
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: theme.space.xs,
-              paddingHorizontal: theme.space.sm,
-              paddingVertical: theme.space.xs,
-              borderRadius: theme.radius.sm,
-              borderWidth: theme.border.width,
-              borderColor: color.lineSoft,
-              backgroundColor: color.surface,
+          <LoadingRegion
+            name="今日"
+            loading={!ready}
+            error={loadError !== null}
+            onRetry={() => {
+              setLoadAttempt((current) => current + 1);
+              void reload();
             }}
+            skeleton={
+              <Stack gap="sm">
+                <Divider />
+                <SkeletonLedger lines={3} />
+              </Stack>
+            }
           >
-            <Row gap="sm" align="center" wrap>
-              <Text variant="caption" style={{ fontWeight: theme.fontWeight.semibold }}>
-                {t('今日三件事速记 & 传统明细账本（7日均重 · 今日记录 · 周节律）', 'Quick 3-Task Flow & Classic Ledger (7D EMA · Logs · Weekly Rhythm)')}
-              </Text>
-              <TagChip
-                label={
-                  last
-                    ? `${formatKg(last.weightKg)} kg · ${t(`已记 ${loggedCount}/3`, `${loggedCount}/3 logged`)}`
-                    : t(`已记 ${loggedCount}/3`, `${loggedCount}/3 logged`)
-                }
-                tone={allLogged ? 'exec' : 'pod'}
-              />
-            </Row>
-            <Row gap="xs" align="center">
-              <CockpitPillButton
-                label={t('＋ 记一笔', '＋ Quick Log')}
-                shortcut="⌘K"
-                accessibilityLabel="打开快速记录面板"
-                onPress={() => openRecordSheet(last?.weightKg)}
-              />
-              <CockpitPillButton
-                label={showClassicLedger ? t('收起明细 ▲', 'Hide Ledger ▲') : t('展开明细 ▼', 'Show Ledger ▼')}
-                active={showClassicLedger}
-                accessibilityLabel={t('展开或收起传统明细账本', 'Toggle classic ledger details')}
-                onPress={() => setShowClassicLedger((prev) => !prev)}
-              />
-            </Row>
-          </View>
-
-          {showClassicLedger ? (
             <Stack gap="md">
-              <OneTapSmartFlowCard
-                localDay={accounting}
-                lastWeightKg={last?.weightKg ?? null}
-                hasWeightToday={visibleToday.length > 0}
-                hasFocusToday={studyToday.length > 0}
-                hasWorkoutToday={trainingToday.length > 0}
-                onOneTapSaveWeight={(kg) => void saveWeight(kg)}
-                onOneTapSaveStudy={(input) => study.saveRecord(input)}
-                onOneTapSaveWorkout={(input) => training.saveSet(input)}
-                onOpenCustomSheet={(kind) => openRecordSheet(last?.weightKg, kind)}
-              />
-              <AverageBlock
-                records={counted}
-                endDay={accounting}
-                ready={ready}
-                failed={loadError !== null}
-                showSkeleton={weightGate.showSkeleton}
-                timedOut={weightGate.timedOut}
-              />
-              <RecordEntry />
-              <LoadingRegion
-                name="今日"
-                loading={!ready}
-                error={loadError !== null}
-                onRetry={() => {
-                  setLoadAttempt((current) => current + 1);
-                  void reload();
-                }}
-                skeleton={
-                  <Stack gap="sm">
-                    <Divider />
-                    <SkeletonLedger lines={3} />
-                  </Stack>
-                }
-              >
-                <Stack gap="md">
-                  <View testID="today-records">
-                    <Stack gap="sm">
-                      <Row justify="between" align="center" gap="sm">
-                        <Row gap="sm" align="center">
-                          <Text variant="heading">{beforeSwitch ? `${formatMonthDay(accounting)}的记录` : '今天的记录'}</Text>
-                          {loggedCount > 0 ? (
-                            <Text variant="label">{allLogged ? '今天都记完了' : `已记 ${loggedCount}/3`}</Text>
-                          ) : null}
-                        </Row>
-                        {last && today.length > 0 ? (
-                          <Button
-                            label={`再记 ${formatKg(last.weightKg)} kg`}
-                            variant="secondary"
-                            onPress={() => openRecordSheet(last.weightKg)}
-                          />
-                        ) : null}
-                      </Row>
-                      <Divider />
-                      {readout.firstRecord ? (
-                        <EmptyState
-                          title={readout.firstRecord}
-                          description="记下体重后，这里会显示近 7 日均重。"
-                          action={<Button label="记录" variant="secondary" onPress={() => openRecordSheet()} />}
-                        />
+              <View testID="today-records">
+                <Stack gap="sm">
+                  <Row justify="between" align="center" gap="sm">
+                    <Row gap="sm" align="center">
+                      <Text variant="heading">{beforeSwitch ? `${formatMonthDay(accounting)}的记录` : '今天的记录'}</Text>
+                      {loggedCount > 0 ? (
+                        <Text variant="label">{allLogged ? '今天都记完了' : `已记 ${loggedCount}/3`}</Text>
                       ) : null}
-                      {today.length === 0 && last ? (
-                        <EmptyState
-                          title="今天还没有记录"
-                          description="再记会带上上次的体重，点保存后才会写入。"
-                          illustration={{ uri: crayonboxUri(CRAYON_TODAY_EMPTY) }}
-                          action={
-                            <Button
-                              label={`再记 ${formatKg(last.weightKg)} kg`}
-                              variant="secondary"
-                              onPress={() => openRecordSheet(last.weightKg)}
-                            />
-                          }
-                        />
-                      ) : null}
-                      {visibleToday.map((record, index) => {
-                        const failed = failedIds.has(record.id);
-                        return (
-                          <Fragment key={record.id}>
-                            {index > 0 ? <Divider /> : null}
-                            <Stack gap="xs">
-                              <Row justify="between" align="center" gap="sm">
-                                <Row gap="md" align="center">
-                                  <Text variant="label">{weighInLabel(index)}</Text>
-                                  <Text variant="body">
-                                    {formatKg(record.weightKg)} kg · {formatClock(record.recordedAt, record.tz)}
-                                  </Text>
-                                </Row>
-                                {failed ? null : (
-                                  <Button label="删除" variant="ghost" onPress={() => scheduleDelete(record.id)} />
-                                )}
-                              </Row>
-                              {failed ? (
-                                <FailedSaveRow
-                                  onRetry={() => void retry(record.id)}
-                                  onDismiss={() => dismiss(record.id)}
-                                />
-                              ) : null}
-                            </Stack>
-                          </Fragment>
-                        );
-                      })}
-                    </Stack>
-                  </View>
-
-                  {layout === 'expanded' ? (
-                    <WeeklyRhythmCard
-                      endDay={accounting}
-                      weightRecords={counted}
-                      trainingSets={countedTraining}
-                      studyRecords={countedStudy}
+                    </Row>
+                    {last && today.length > 0 ? (
+                      <Button
+                        label={`再记 ${formatKg(last.weightKg)} kg`}
+                        variant="secondary"
+                        onPress={() => openRecordSheet(last.weightKg)}
+                      />
+                    ) : null}
+                  </Row>
+                  <Divider />
+                  {readout.firstRecord ? (
+                    <EmptyState
+                      title={readout.firstRecord}
+                      description="记下体重后，这里会显示近 7 日均重。"
+                      action={<Button label="记录" variant="secondary" onPress={() => openRecordSheet()} />}
                     />
                   ) : null}
+                  {today.length === 0 && last ? (
+                    <EmptyState
+                      title="今天还没有记录"
+                      description="再记会带上上次的体重，点保存后才会写入。"
+                      illustration={{ uri: crayonboxUri(CRAYON_TODAY_EMPTY) }}
+                      action={
+                        <Button
+                          label={`再记 ${formatKg(last.weightKg)} kg`}
+                          variant="secondary"
+                          onPress={() => openRecordSheet(last.weightKg)}
+                        />
+                      }
+                    />
+                  ) : null}
+                  {visibleToday.map((record, index) => {
+                    const failed = failedIds.has(record.id);
+                    return (
+                      <Fragment key={record.id}>
+                        {index > 0 ? <Divider /> : null}
+                        <Stack gap="xs">
+                          <Row justify="between" align="center" gap="sm">
+                            <Row gap="md" align="center">
+                              <Text variant="label">{weighInLabel(index)}</Text>
+                              <Text variant="body">
+                                {formatKg(record.weightKg)} kg · {formatClock(record.recordedAt, record.tz)}
+                              </Text>
+                            </Row>
+                            {failed ? null : (
+                              <Button label="删除" variant="ghost" onPress={() => scheduleDelete(record.id)} />
+                            )}
+                          </Row>
+                          {failed ? (
+                            <FailedSaveRow
+                              onRetry={() => void retry(record.id)}
+                              onDismiss={() => dismiss(record.id)}
+                            />
+                          ) : null}
+                        </Stack>
+                      </Fragment>
+                    );
+                  })}
                 </Stack>
-              </LoadingRegion>
+              </View>
 
-              <CardRow>
-                <WeightColumn
-                  ready={ready}
-                  failed={loadError !== null}
-                  showSkeleton={weightGate.showSkeleton}
-                  timedOut={weightGate.timedOut}
-                  recorded={visibleToday.length > 0}
-                  summary={visibleToday[0] ? `${formatKg(visibleToday[0].weightKg)} kg` : '未记录'}
-                  hint={visibleToday[0] ? formatClock(visibleToday[0].recordedAt, visibleToday[0].tz) : undefined}
+              {layout === 'expanded' ? (
+                <WeeklyRhythmCard
+                  endDay={accounting}
+                  weightRecords={counted}
+                  trainingSets={countedTraining}
+                  studyRecords={countedStudy}
                 />
-                <Stack gap="sm">
-                  <Text variant="heading">{trainingTitle}</Text>
-                  <LoadingRegion
-                    name="训练记录"
-                    loading={!training.ready}
-                    error={training.loadError !== null}
-                    onRetry={() => void training.reload()}
-                    skeleton={
-                      <Card>
-                        <SkeletonText lines={2} />
-                      </Card>
-                    }
-                  >
-                    {trainingToday.length === 0 ? (
-                      <StatusCard summary="未记录" actionLabel="记一笔" onAction={() => openRecordSheet(undefined, 'training')} />
-                    ) : (
-                      <StatusCard
-                        summary={trainingDaySummary(trainingToday)}
-                        hint={trainingDetail ? '收起' : '查看每组'}
-                        onPress={() => setTrainingDetail((open) => !open)}
-                      />
-                    )}
-                  </LoadingRegion>
-                </Stack>
-                <Stack gap="sm">
-                  <Text variant="heading">{studyTitle}</Text>
-                  <LoadingRegion
-                    name="学习记录"
-                    loading={!study.ready}
-                    error={study.loadError !== null}
-                    onRetry={() => void study.reload()}
-                    skeleton={
-                      <Card>
-                        <SkeletonText lines={2} />
-                      </Card>
-                    }
-                  >
-                    {studyToday.length === 0 ? (
-                      <StatusCard summary="未记录" actionLabel="记一笔" onAction={() => openRecordSheet(undefined, 'study')} />
-                    ) : (
-                      <StatusCard
-                        summary={studyDaySummary(studyToday)}
-                        hint={studyOpen ? '收起' : '查看记录'}
-                        onPress={() => setStudyOpen((open) => !open)}
-                      />
-                    )}
-                  </LoadingRegion>
-                </Stack>
-              </CardRow>
-
-              {trainingDetail
-                ? trainingToday.map((set) => {
-                    const failed = training.failedIds.has(set.id);
-                    return (
-                      <SetRow
-                        key={set.id}
-                        title={set.exercise}
-                        detail={`${set.reps} 次 · ${formatTrainingLoad(set)}`}
-                        onDelete={failed ? undefined : () => training.scheduleDelete(set.id)}
-                      >
-                        {failed ? (
-                          <FailedSaveRow
-                            onRetry={() => void training.retry(set.id)}
-                            onDismiss={() => training.dismiss(set.id)}
-                          />
-                        ) : null}
-                      </SetRow>
-                    );
-                  })
-                : null}
-              {studyOpen
-                ? studyToday.map((record) => {
-                    const failed = study.failedIds.has(record.id);
-                    return (
-                      <SetRow
-                        key={record.id}
-                        title={record.topic}
-                        detail={studyDetail(record)}
-                        onDelete={failed ? undefined : () => study.scheduleDelete(record.id)}
-                      >
-                        {failed ? (
-                          <FailedSaveRow
-                            onRetry={() => void study.retry(record.id)}
-                            onDismiss={() => study.dismiss(record.id)}
-                          />
-                        ) : null}
-                      </SetRow>
-                    );
-                  })
-                : null}
+              ) : null}
             </Stack>
-          ) : null}
+          </LoadingRegion>
         </Stack>
 
-        {activeModuleFilter === 'focus' ? (
-          <TimeBlockMasteryHub
-            localDay={accounting}
-            onSyncStudyRecord={(input) => study.saveRecord(input)}
-            onSyncTrainingSet={(input) => training.saveSet(input)}
+        <CardRow>
+          <WeightColumn
+            ready={ready}
+            failed={loadError !== null}
+            showSkeleton={weightGate.showSkeleton}
+            timedOut={weightGate.timedOut}
+            recorded={visibleToday.length > 0}
+            summary={visibleToday[0] ? `${formatKg(visibleToday[0].weightKg)} kg` : '未记录'}
+            hint={visibleToday[0] ? formatClock(visibleToday[0].recordedAt, visibleToday[0].tz) : undefined}
           />
-        ) : null}
-
-        {activeModuleFilter === 'vitality' ? (
-          <WearableSyncHub
-            latestWeightKg={last?.weightKg}
-            localDay={accounting}
-            onSyncWorkoutSet={(input) => training.saveSet(input)}
-            onSyncWeightKg={(kg) => saveWeight(kg)}
-          />
-        ) : null}
-
-        {activeModuleFilter === 'wishes' ? (
-          <Stack gap="md">
-            <LifeMilestonesOkrHub
-              localDay={accounting}
-              latestWeightKg={last?.weightKg ?? null}
-              totalWorkoutSets={countedTraining.length}
-              totalStudyHours={
-                countedStudy.reduce((sum, item) => sum + item.durationMinutes, 0) / 60
+          <Stack gap="sm">
+            <Text variant="heading">{trainingTitle}</Text>
+            <LoadingRegion
+              name="训练记录"
+              loading={!training.ready}
+              error={training.loadError !== null}
+              onRetry={() => void training.reload()}
+              skeleton={
+                <Card>
+                  <SkeletonText lines={2} />
+                </Card>
               }
-            />
-            <LifeSynergyPlaygroundHub
-              localDay={accounting}
+            >
+              {trainingToday.length === 0 ? (
+                <StatusCard summary="未记录" actionLabel="记一笔" onAction={() => openRecordSheet(undefined, 'training')} />
+              ) : (
+                <StatusCard
+                  summary={trainingDaySummary(trainingToday)}
+                  hint={trainingDetail ? '收起' : '查看每组'}
+                  onPress={() => setTrainingDetail((open) => !open)}
+                />
+              )}
+            </LoadingRegion>
+          </Stack>
+          <Stack gap="sm">
+            <Text variant="heading">{studyTitle}</Text>
+            <LoadingRegion
+              name="学习记录"
+              loading={!study.ready}
+              error={study.loadError !== null}
+              onRetry={() => void study.reload()}
+              skeleton={
+                <Card>
+                  <SkeletonText lines={2} />
+                </Card>
+              }
+            >
+              {studyToday.length === 0 ? (
+                <StatusCard summary="未记录" actionLabel="记一笔" onAction={() => openRecordSheet(undefined, 'study')} />
+              ) : (
+                <StatusCard
+                  summary={studyDaySummary(studyToday)}
+                  hint={studyOpen ? '收起' : '查看记录'}
+                  onPress={() => setStudyOpen((open) => !open)}
+                />
+              )}
+            </LoadingRegion>
+          </Stack>
+        </CardRow>
+
+        {trainingDetail
+          ? trainingToday.map((set) => {
+              const failed = training.failedIds.has(set.id);
+              return (
+                <SetRow
+                  key={set.id}
+                  title={set.exercise}
+                  detail={`${set.reps} 次 · ${formatTrainingLoad(set)}`}
+                  onDelete={failed ? undefined : () => training.scheduleDelete(set.id)}
+                >
+                  {failed ? (
+                    <FailedSaveRow
+                      onRetry={() => void training.retry(set.id)}
+                      onDismiss={() => training.dismiss(set.id)}
+                    />
+                  ) : null}
+                </SetRow>
+              );
+            })
+          : null}
+        {studyOpen
+          ? studyToday.map((record) => {
+              const failed = study.failedIds.has(record.id);
+              return (
+                <SetRow
+                  key={record.id}
+                  title={record.topic}
+                  detail={studyDetail(record)}
+                  onDelete={failed ? undefined : () => study.scheduleDelete(record.id)}
+                >
+                  {failed ? (
+                    <FailedSaveRow
+                      onRetry={() => void study.retry(record.id)}
+                      onDismiss={() => study.dismiss(record.id)}
+                    />
+                  ) : null}
+                </SetRow>
+              );
+            })
+          : null}
+
+        <StudioSectionToggle
+          title="星途工作室 · 2.5D 舞台与专注工坊"
+          badge={`${loggedCount}/3`}
+          expanded={studioExpanded}
+          onToggle={() => setStudioExpanded((prev) => !prev)}
+        />
+        {studioExpanded ? (
+          <Suspense fallback={<StudioLoadingFallback />}>
+            <LazyTodayStudioPanel
+              accountingDay={accounting}
+              latestWeightKg={last?.weightKg ?? null}
+              loggedCount={loggedCount}
               weightRecords={counted}
               trainingSets={countedTraining}
               studyRecords={countedStudy}
+              todayWeightCount={visibleToday.length}
+              todayTrainingCount={trainingToday.length}
+              todayTrainingVolumeKg={trainingVolumeKg}
+              todayStudyCount={studyToday.length}
+              todayStudyMinutes={studyMinutesToday}
+              onSaveWeight={(kg) => saveWeight(kg)}
+              onSaveStudy={(input) => study.saveRecord(input)}
+              onSaveWorkout={(input) => training.saveSet(input)}
             />
-          </Stack>
+          </Suspense>
         ) : null}
       </Content>
     </Screen>

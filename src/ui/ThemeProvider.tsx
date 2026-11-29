@@ -1,7 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Platform, useColorScheme } from 'react-native';
+import { Platform } from 'react-native';
 
-import { isAutomatedWebDriver } from './e2e-mode';
 import { darkColor, lightColor, theme as baseTheme, type Palette } from './theme';
 
 const THEME_STORAGE_KEY = 'viastela.theme_mode.v4';
@@ -60,17 +59,6 @@ function syncDocumentTheme(scheme: 'light' | 'dark'): void {
   }
 }
 
-function readWebScheme(): 'light' | 'dark' | null {
-  if (Platform.OS !== 'web' || typeof window === 'undefined') {
-    return null;
-  }
-  if (isAutomatedWebDriver()) {
-    return 'light';
-  }
-  // Unified Design System: default to Warm Paper ('light' #FAF9F5), with Obsidian Gold ('dark' #121318) available via 1-click toggle
-  return 'light';
-}
-
 const ThemeContext = createContext<AppTheme>({
   ...baseTheme,
   scheme: 'light',
@@ -86,9 +74,7 @@ function usePreferredScheme(): [
   'light' | 'dark',
   (next: 'light' | 'dark') => void,
 ] {
-  const system = useColorScheme();
   const [override, setOverride] = useState<'light' | 'dark' | null>(readStoredScheme);
-  const [webScheme, setWebScheme] = useState<'light' | 'dark' | null>(readWebScheme);
 
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') {
@@ -96,25 +82,13 @@ function usePreferredScheme(): [
     }
     const onSub: ThemeListener = (next) => setOverride(next);
     themeListeners.add(onSub);
-    const media = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-    const applyMedia = () => {
-      if (isAutomatedWebDriver()) {
-        setWebScheme('light');
-      } else {
-        setWebScheme('light');
-      }
-    };
-    applyMedia();
-    media?.addEventListener?.('change', applyMedia);
     return () => {
       themeListeners.delete(onSub);
-      media?.removeEventListener?.('change', applyMedia);
     };
   }, []);
 
-  const resolved: 'light' | 'dark' = isTestEnv() || isAutomatedWebDriver()
-    ? (override ?? 'light')
-    : (override ?? webScheme ?? (system === 'dark' ? 'light' : 'light'));
+  // Unified Design System: default to Warm Paper ('light' #FAF9F5), with Obsidian Gold ('dark' #121318) available via 1-click toggle.
+  const resolved: 'light' | 'dark' = override ?? 'light';
 
   useEffect(() => {
     if (!isTestEnv()) {

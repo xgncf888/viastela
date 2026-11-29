@@ -1,3 +1,15 @@
-import { LedgerScreen } from '@/features/ledger/LedgerScreen';
+import { lazy, Suspense } from 'react';
 
-export default LedgerScreen;
+import { Screen } from '@/ui/Screen';
+
+const LazyLedgerScreen = lazy(() =>
+  import('@/features/ledger/LedgerScreen').then((mod) => ({ default: mod.LedgerScreen })),
+);
+
+export default function LedgerRoute() {
+  return (
+    <Suspense fallback={<Screen><></></Screen>}>
+      <LazyLedgerScreen />
+    </Suspense>
+  );
+}
