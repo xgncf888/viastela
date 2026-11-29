@@ -380,6 +380,7 @@ export async function signOut(): Promise<void> {
 }
 
 export async function signOutLocal(): Promise<void> {
+  beginExplicitLeave();
   const userId = await sessionUserId();
   await leaveDeviceSession(userId, async () => {
     const { error } = await getSupabase().auth.signOut({ scope: 'local' });

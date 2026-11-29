@@ -62,7 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       beginExplicitLeave();
       writeHoldApp(false);
       setHoldApp(false);
-      router.push('/login');
+      setSession(null);
     };
   }, []);
 
