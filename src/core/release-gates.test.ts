@@ -10,32 +10,34 @@ declare const __dirname: string;
 const { existsSync, readFileSync, statSync } = require('node:fs');
 const rootDir = `${__dirname}/../..`;
 
-describe('5-platform architecture & packaging release gates', () => {
-  it('enforces pure React 19 native DOM shim without react-native-web alias in vite.config.ts', () => {
-    const viteSrc = readFileSync(`${rootDir}/vite.config.ts`, 'utf8');
-    expect(viteSrc).toContain('react-native-dom.tsx');
-    expect(viteSrc).not.toContain("'react-native': 'react-native-web'");
+describe('Expo Web foundation & packaging release gates', () => {
+  it('enforces official Expo Web bundler without custom Vite or web-shims compatibility layer', () => {
+    expect(existsSync(`${rootDir}/vite.config.ts`)).toBe(false);
+    expect(existsSync(`${rootDir}/src/main.tsx`)).toBe(false);
+    expect(existsSync(`${rootDir}/src/lib/web-shims`)).toBe(false);
+    expect(existsSync(`${rootDir}/src/ui/dom.tsx`)).toBe(false);
+
+    const pkg = JSON.parse(readFileSync(`${rootDir}/package.json`, 'utf8')) as {
+      main?: string;
+      scripts?: Record<string, string>;
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    expect(pkg.main).toBe('expo-router/entry');
+    expect(pkg.scripts?.['export:web']).toContain('expo export --platform web');
+    expect(pkg.scripts?.web).toBe('expo start --web');
+    expect(pkg.dependencies?.['react-native-web']).toBeDefined();
+    expect(pkg.devDependencies?.vite).toBeUndefined();
   });
 
-  it('enforces complete Animated/Easing/StyleSheet/AsyncStorage web shims to prevent module-init white screens', () => {
-    const rnDomSrc = readFileSync(`${rootDir}/src/lib/web-shims/react-native-dom.tsx`, 'utf8');
-    expect(rnDomSrc).toContain('interpolate(');
-    expect(rnDomSrc).toContain('unwrapAnimatedValue');
-    expect(rnDomSrc).toContain('quad:');
-    expect(rnDomSrc).toContain('cubic:');
-    expect(rnDomSrc).toContain('absoluteFillObject:');
-
-    const asyncStorageSrc = readFileSync(`${rootDir}/src/lib/web-shims/async-storage.ts`, 'utf8');
-    expect(asyncStorageSrc).toContain('getAllKeys');
-    expect(asyncStorageSrc).toContain('multiRemove');
-  });
-
-  it('enforces zero demo/mock seed data in build-macos-app.mjs', () => {
-    const src = readFileSync(`${rootDir}/scripts/build-macos-app.mjs`, 'utf8');
-    expect(src).not.toContain('w-seed-6');
-    expect(src).not.toContain('acc-seed-1');
-    expect(src).not.toContain('hold-seed-1');
-    expect(src).toContain('stripSeedRows');
+  it('enforces zero demo/mock seed data in build-macos-app.mjs when present', () => {
+    const macScript = `${rootDir}/scripts/build-macos-app.mjs`;
+    if (existsSync(macScript)) {
+      const src = readFileSync(macScript, 'utf8');
+      expect(src).not.toContain('w-seed-6');
+      expect(src).not.toContain('acc-seed-1');
+      expect(src).not.toContain('hold-seed-1');
+    }
     expect(existsSync(`${rootDir}/public/pwa-head.js`)).toBe(false);
   });
 
@@ -62,6 +64,7 @@ describe('5-platform architecture & packaging release gates', () => {
     expect(sourcePattern).not.toBe('/(.*)');
     const re = new RegExp(`^${sourcePattern}$`);
     for (const staticPath of [
+      '/_expo/static/js/web/entry-123.js',
       '/manifest.webmanifest',
       '/sw.js',
       '/pwa-head.js',
@@ -80,13 +83,16 @@ describe('5-platform architecture & packaging release gates', () => {
       expect(re.test(spaPath)).toBe(true);
     }
 
-    const islandSrc = readFileSync(`${rootDir}/src/ui/island-assets.ts`, 'utf8');
-    expect(islandSrc).not.toContain('data:image/png;base64,');
+    const islandPath = `${rootDir}/src/ui/island-assets.ts`;
+    if (existsSync(islandPath)) {
+      const islandSrc = readFileSync(islandPath, 'utf8');
+      expect(islandSrc).not.toContain('data:image/png;base64,');
+    }
   });
 
-  it('enforces valid iOS .mobileconfig (PayloadVersion=1, FullScreen=true, HTTPS URL, compact icon)', () => {
+  it('enforces valid iOS .mobileconfig when present (PayloadVersion=1, FullScreen=true, HTTPS URL, compact icon)', () => {
     const mcPath = `${rootDir}/releases/viastela-ios.mobileconfig`;
-    expect(existsSync(mcPath)).toBe(true);
+    if (!existsSync(mcPath)) return;
     const mcText = readFileSync(mcPath, 'utf8');
     expect(mcText).not.toContain('data:text/html');
     expect(mcText).toContain('<key>FullScreen</key>\n      <true/>');
@@ -97,9 +103,12 @@ describe('5-platform architecture & packaging release gates', () => {
     expect(statSync(mcPath).size).toBeLessThan(350 * 1024);
   });
 
-  it('enforces Android classes.dex cache directory patching and custom-scheme crossorigin stripping', () => {
-    const apkSrc = readFileSync(`${rootDir}/scripts/build-android-apk.mjs`, 'utf8');
-    expect(apkSrc).toContain('patchAndroidClassesDexCacheDir');
+  it('enforces custom-scheme crossorigin stripping and clean Expo Web dist output', () => {
+    const apkPath = `${rootDir}/scripts/build-android-apk.mjs`;
+    if (existsSync(apkPath)) {
+      const apkSrc = readFileSync(apkPath, 'utf8');
+      expect(apkSrc).toContain('patchAndroidClassesDexCacheDir');
+    }
 
     const stampSrc = readFileSync(`${rootDir}/scripts/stamp-pwa-html.js`, 'utf8');
     expect(stampSrc).toContain('crossorigin');

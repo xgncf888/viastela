@@ -51,10 +51,10 @@ export default defineConfig({
       timeout: 30_000,
     },
     {
-      command: 'npx vite --port 4174 --strictPort --host 127.0.0.1',
+      command: 'node scripts/serve-web-dev.mjs',
       url: 'http://127.0.0.1:4174',
       reuseExistingServer: !process.env.CI,
-      timeout: 60_000,
+      timeout: 120_000,
     },
   ],
 });

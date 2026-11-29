@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { webSlot } from './dom';
 import { Row } from './layout';
 import { Text } from './Text';
 import { theme } from './theme';
@@ -21,7 +20,7 @@ export function TimelineItem({
 }) {
   const { color } = useTheme();
   return (
-    <View {...webSlot('timeline-item')} style={styles.rowWrap}>
+    <View style={styles.rowWrap}>
       <Row align="center" gap="md" accessibilityLabel={accessibilityLabel}>
         <View style={[styles.timeBadge, { backgroundColor: color.paperDeep, borderColor: color.lineSoft }]}>
           <View style={[styles.nodeDot, { backgroundColor: color.accent }]} />

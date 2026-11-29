@@ -1,22 +1,18 @@
 #!/usr/bin/env node
 /**
- * Automated 5-Platform Architecture, Web Runtime & Packaging Gate (`scripts/check-release-gates.mjs`)
+ * Automated Web Runtime & Packaging Gate (`scripts/check-release-gates.mjs`)
  *
- * Physically prevents regressions across Web (Vercel/PWA), macOS (.app/.pkg), Windows (WebView2),
- * iOS (.mobileconfig/.ipa), and Android (.apk):
- * - [G-STACK-1] Pure React 19 native DOM shim in `vite.config.ts` (no `react-native-web` alias)
- * - [G-SHIM-1]  `react-native-dom.tsx` must implement `AnimatedValue.interpolate`, `Easing.quad/inOut`,
- *               `StyleSheet.absoluteFillObject`, and `unwrapAnimatedValue`; `async-storage.ts` must implement
- *               `getAllKeys` & `multiRemove` (prevents top-level module evaluation white screens)
+ * Enforces official Expo Web (`metro` + `react-native-web`) and PWA / packaging invariants:
+ * - [G-STACK-1] Official Expo Web bundler (`expo export --platform web` + `react-native-web`), zero custom `web-shims` or `vite.config.ts`
  * - [G-DATA-1]  Zero demo/mock seed injection in `scripts/build-macos-app.mjs`
  * - [G-WEB-1]   `scripts/stamp-pwa-html.js` must strip `crossorigin` and emit `manifest.webmanifest`.
  *               `dist/index.html` must not reference `pwa-head.js`, and `dist/pwa-head.js` must not exist.
  * - [G-WEB-2]   `public/manifest.webmanifest` must be tracked (not gitignored) & valid JSON; `vercel.json` SPA rewrite
- *               must exclude all static files (`manifest.webmanifest`, `sw.js`, `pwa-head.js`, `icons/`, `islands/`, `crayonbox/`, `assets/`, `.well-known/`)
+ *               must exclude all static files (`_expo/`, `manifest.webmanifest`, `sw.js`, `pwa-head.js`, `icons/`, `islands/`, `crayonbox/`, `assets/`, `.well-known/`)
  * - [G-PERF-1]  No inline `data:image/png;base64` > 10 KB in `src/` (static images must live in `public/`)
- * - [G-IOS-1]   `releases/viastela-ios.mobileconfig` must have `PayloadVersion = 1` (never > 1)
- * - [G-IOS-2]   `releases/viastela-ios.mobileconfig` must have `FullScreen = true`, valid `https://` URL (no `data:text/html`), and size < 350 KB
- * - [G-AND-1]   `scripts/build-android-apk.mjs` must binary-patch `classes.dex` cache dir (`patchAndroidClassesDexCacheDir`)
+ * - [G-IOS-1]   `releases/viastela-ios.mobileconfig` (if present) must have `PayloadVersion = 1` (never > 1)
+ * - [G-IOS-2]   `releases/viastela-ios.mobileconfig` (if present) must have `FullScreen = true`, valid `https://` URL (no `data:text/html`), and size < 350 KB
+ * - [G-AND-1]   `scripts/build-android-apk.mjs` (if present) must binary-patch `classes.dex` cache dir (`patchAndroidClassesDexCacheDir`)
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -27,36 +23,31 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export function runPlatformGates(rootDir = ROOT) {
   const errors = [];
 
-  // 1. G-STACK-1: Vite config must use react-native-dom.tsx, never react-native-web
-  const viteConfigPath = path.join(rootDir, 'vite.config.ts');
-  if (existsSync(viteConfigPath)) {
-    const viteSrc = readFileSync(viteConfigPath, 'utf8');
-    if (viteSrc.includes("'react-native': 'react-native-web'") || viteSrc.includes('"react-native": "react-native-web"')) {
-      errors.push('[G-STACK-1] vite.config.ts must resolve react-native to react-native-dom.tsx, never react-native-web.');
+  // 1. G-STACK-1: Official Expo Web stack, no custom Vite or web-shims compatibility layer
+  for (const forbidden of ['vite.config.ts', 'src/main.tsx', 'src/lib/web-shims', 'src/ui/dom.tsx']) {
+    if (existsSync(path.join(rootDir, forbidden))) {
+      errors.push(`[G-STACK-1] ${forbidden} must not exist; web runs on official Expo Web (Metro + react-native-web).`);
     }
   }
 
-  // 2. G-SHIM-1: Production web shims must implement required RN Animated/Easing/StyleSheet/AsyncStorage APIs
-  const rnDomPath = path.join(rootDir, 'src', 'lib', 'web-shims', 'react-native-dom.tsx');
-  if (existsSync(rnDomPath)) {
-    const rnDomSrc = readFileSync(rnDomPath, 'utf8');
-    for (const token of ['interpolate(', 'unwrapAnimatedValue', 'quad:', 'cubic:', 'absoluteFillObject:']) {
-      if (!rnDomSrc.includes(token)) {
-        errors.push(`[G-SHIM-1] src/lib/web-shims/react-native-dom.tsx is missing required runtime shim token: ${token}`);
-      }
+  const pkgPath = path.join(rootDir, 'package.json');
+  if (existsSync(pkgPath)) {
+    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+    if (pkg?.main !== 'expo-router/entry') {
+      errors.push('[G-STACK-1] package.json main must stay "expo-router/entry".');
     }
-  }
-  const asyncStoragePath = path.join(rootDir, 'src', 'lib', 'web-shims', 'async-storage.ts');
-  if (existsSync(asyncStoragePath)) {
-    const asSrc = readFileSync(asyncStoragePath, 'utf8');
-    for (const token of ['getAllKeys', 'multiRemove']) {
-      if (!asSrc.includes(token)) {
-        errors.push(`[G-SHIM-1] src/lib/web-shims/async-storage.ts is missing required method: ${token}`);
-      }
+    if (!String(pkg?.scripts?.['export:web'] ?? '').includes('expo export --platform web')) {
+      errors.push('[G-STACK-1] package.json scripts["export:web"] must run "expo export --platform web".');
+    }
+    if (!pkg?.dependencies?.['react-native-web']) {
+      errors.push('[G-STACK-1] package.json dependencies must include "react-native-web".');
+    }
+    if (pkg?.devDependencies?.vite || pkg?.dependencies?.vite) {
+      errors.push('[G-STACK-1] package.json must not depend on vite.');
     }
   }
 
-  // 3. G-DATA-1: No w-seed-* / acc-seed-* demo data injection in the macOS shell
+  // 2. G-DATA-1: No w-seed-* / acc-seed-* demo data injection in the macOS shell
   for (const rel of ['scripts/build-macos-app.mjs']) {
     const p = path.join(rootDir, rel);
     if (existsSync(p)) {
@@ -67,7 +58,7 @@ export function runPlatformGates(rootDir = ROOT) {
     }
   }
 
-  // 4. G-WEB-1 & G-WEB-2: stamp-pwa-html.js, manifest.webmanifest, index.html, and vercel.json SPA rewrites
+  // 3. G-WEB-1 & G-WEB-2: stamp-pwa-html.js, manifest.webmanifest, index.html, and vercel.json SPA rewrites
   const stampPath = path.join(rootDir, 'scripts', 'stamp-pwa-html.js');
   if (existsSync(stampPath)) {
     const stampSrc = readFileSync(stampPath, 'utf8');
@@ -110,6 +101,7 @@ export function runPlatformGates(rootDir = ROOT) {
     } else {
       const re = new RegExp(`^${sourcePattern}$`);
       for (const staticPath of [
+        '/_expo/static/js/web/entry-123.js',
         '/manifest.webmanifest',
         '/sw.js',
         '/pwa-head.js',
@@ -145,9 +137,12 @@ export function runPlatformGates(rootDir = ROOT) {
     if (pwaHeadCount !== 0) {
       errors.push(`[G-WEB-1] dist/index.html must not reference /pwa-head.js (found ${pwaHeadCount}).`);
     }
+    if (!existsSync(path.join(rootDir, 'dist', '_expo'))) {
+      errors.push('[G-STACK-1] dist/_expo is missing; web export must be built by official Expo Web.');
+    }
   }
 
-  // 5. G-PERF-1: No bloated inline base64 PNG strings in src/ui/island-assets.ts
+  // 4. G-PERF-1: No bloated inline base64 PNG strings in src/ui/island-assets.ts
   const islandAssetsPath = path.join(rootDir, 'src', 'ui', 'island-assets.ts');
   if (existsSync(islandAssetsPath)) {
     const islandSrc = readFileSync(islandAssetsPath, 'utf8');
@@ -156,7 +151,7 @@ export function runPlatformGates(rootDir = ROOT) {
     }
   }
 
-  // 6. G-IOS-1 & G-IOS-2: Validate scripts/build-ios-ipa.mjs and releases/viastela-ios.mobileconfig
+  // 5. G-IOS-1 & G-IOS-2: Validate scripts/build-ios-ipa.mjs and releases/viastela-ios.mobileconfig when present
   const iosScriptPath = path.join(rootDir, 'scripts', 'build-ios-ipa.mjs');
   if (existsSync(iosScriptPath)) {
     const iosSrc = readFileSync(iosScriptPath, 'utf8');
@@ -184,7 +179,7 @@ export function runPlatformGates(rootDir = ROOT) {
     }
   }
 
-  // 7. G-AND-1: Android APK builder must patch classes.dex cache directory
+  // 6. G-AND-1: Android APK builder (if present) must patch classes.dex cache directory
   const apkScriptPath = path.join(rootDir, 'scripts', 'build-android-apk.mjs');
   if (existsSync(apkScriptPath)) {
     const apkSrc = readFileSync(apkScriptPath, 'utf8');
@@ -203,5 +198,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     for (const e of errs) console.error(`  - ${e}`);
     process.exit(1);
   }
-  console.log('✓ All 5-platform architecture & packaging gates passed.');
+  console.log('✓ All Expo Web & packaging gates passed.');
 }

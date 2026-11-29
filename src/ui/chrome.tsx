@@ -4,7 +4,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BrandMark } from './BrandMark';
 import { cardSurfaceStyle } from './Card';
-import { webSlot } from './dom';
 import { isAutomatedWebDriver } from './e2e-mode';
 import { layoutClassForWidth, type LayoutClass } from './layout-class';
 import { createNavPress } from './nav-press';
@@ -104,7 +103,6 @@ export function SidebarFrame({
 
   return (
     <View
-      {...webSlot('sidebar')}
       style={[styles.sidebar, { width, backgroundColor: color.paper, borderRightColor: color.line }]}
     >
       <View style={styles.windowBar}>
@@ -235,7 +233,6 @@ export function TabBar({ children }: { children: ReactNode }) {
   const { color } = useTheme();
   return (
     <View
-      {...webSlot('tab-bar')}
       style={[
         styles.bar,
         {
@@ -323,7 +320,6 @@ export function NavItem({
 
   return (
     <Pressable
-      {...webSlot('nav-item', { active: selected ? 'true' : undefined, placement })}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected }}
