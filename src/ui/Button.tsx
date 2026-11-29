@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 
-import { solidPressStyle, pressTransition } from './press';
+import { immediatePressProps, solidPressStyle, pressTransition } from './press';
 import { Text } from './Text';
 import { theme as baseTheme } from './theme';
 import { useTheme, type AppTheme } from './ThemeProvider';
@@ -120,6 +120,7 @@ export function Button({
       accessibilityLabel={accessibilityLabel ?? visible}
       accessibilityState={{ disabled: inactive, busy: loading }}
       aria-busy={loading ? true : undefined}
+      {...immediatePressProps(Platform.OS === 'web')}
       disabled={inactive}
       hitSlop={mini ? MINI_HIT_SLOP : undefined}
       onLayout={onLayout}

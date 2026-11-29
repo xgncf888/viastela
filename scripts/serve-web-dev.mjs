@@ -7,8 +7,9 @@ const require = createRequire(import.meta.url);
 const { stampHtml } = require('./stamp-pwa-html.js');
 
 const outDir = path.resolve('.expo/dist-dev');
-execFileSync('npx', ['expo', 'export', '--platform', 'web', '--dev', '--output-dir', outDir], {
+execFileSync('npx', ['expo', 'export', '--platform', 'web', '--dev', '--clear', '--output-dir', outDir], {
   stdio: 'inherit',
+  env: { ...process.env, VIASTELA_DEV_WEB_EXPORT: '1' },
 });
 
 const htmlPath = path.join(outDir, 'index.html');

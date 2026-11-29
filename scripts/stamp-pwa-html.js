@@ -186,14 +186,6 @@ const RESET_STYLE = `    <style id="expo-reset">
           cursor: pointer;
           user-select: none;
           -webkit-user-select: none;
-          transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1),
-                      border-color 140ms cubic-bezier(0.2, 0, 0, 1),
-                      box-shadow 180ms cubic-bezier(0.2, 0, 0, 1),
-                      transform 140ms cubic-bezier(0.2, 0, 0, 1),
-                      opacity 140ms cubic-bezier(0.2, 0, 0, 1);
-        }
-        [role="button"]:active:not([aria-disabled="true"]) {
-          transform: scale(0.985);
         }
         @keyframes vsSheetSpringIn {
           from {

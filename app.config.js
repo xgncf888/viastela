@@ -119,7 +119,9 @@ const config = {
     name: webDocumentTitle,
   },
   plugins: [
-    'expo-router',
+    process.env.VIASTELA_DEV_WEB_EXPORT === '1'
+      ? ['expo-router', { asyncRoutes: { web: false } }]
+      : 'expo-router',
     'expo-sqlite',
     'expo-localization',
     'expo-notifications',

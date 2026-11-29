@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BrandMark } from './BrandMark';
 import { layoutClassForWidth, type LayoutClass } from './layout-class';
 import { createNavPress } from './nav-press';
-import { washPressStyle } from './press';
+import { immediatePressProps, washPressStyle } from './press';
 import { Text } from './Text';
 import { theme } from './theme';
 import { useTheme } from './ThemeProvider';
@@ -155,6 +155,7 @@ export function NavItem({
 
   return (
     <Pressable
+      {...immediatePressProps(Platform.OS === 'web')}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected }}

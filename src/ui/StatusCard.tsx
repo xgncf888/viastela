@@ -5,7 +5,7 @@ import { Button } from './Button';
 import { useLayoutClass } from './chrome';
 import { Card, cardSurfaceStyle } from './Card';
 import { Row, Stack } from './layout';
-import { pressTransition } from './press';
+import { immediatePressProps, pressTransition } from './press';
 import { Text } from './Text';
 import { theme as baseTheme } from './theme';
 import { useTheme } from './ThemeProvider';
@@ -61,6 +61,7 @@ export function StatusCard({
   }
   return (
     <Pressable
+      {...immediatePressProps(Platform.OS === 'web')}
       accessibilityRole="button"
       accessibilityLabel={summary}
       onPress={onPress}

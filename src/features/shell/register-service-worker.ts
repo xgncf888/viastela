@@ -20,9 +20,14 @@ export function registerServiceWorker(): void {
   });
 
   const hadController = Boolean(navigator.serviceWorker.controller);
-  void navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).then((registration) => {
-    void registration.update();
-  });
+  void navigator.serviceWorker
+    .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+    .then((registration) => {
+      if (registration && typeof registration.update === 'function') {
+        void registration.update().catch(() => undefined);
+      }
+    })
+    .catch(() => undefined);
 
   if (!hadController) return;
   let reloaded = false;

@@ -11,6 +11,17 @@ type PressStyle = {
 
 export type PressTokens = typeof theme.press;
 
+/**
+ * Eliminates the 50ms synthetic ScrollView press delay in `react-native-web` (`delayPressIn`)
+ * and React Native (`unstable_pressDelay`) without importing `react-native` at module top level
+ * (keeping `press.ts` pure TypeScript for Node unit tests).
+ */
+export function immediatePressProps(web: boolean): { unstable_pressDelay?: number } {
+  return web
+    ? ({ delayPressIn: 0 } as unknown as { unstable_pressDelay?: number })
+    : { unstable_pressDelay: 0 };
+}
+
 /** Unpressed endpoints. Pressed values come from `theme.press`. */
 const REST_OPACITY = 1;
 const REST_SCALE = 1;

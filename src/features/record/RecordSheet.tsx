@@ -100,16 +100,12 @@ function RecordForm({ prefillKg, initialType }: { prefillKg: number | null; init
   const [note, setNote] = useState('');
   const [studyError, setStudyError] = useState<string | null>(null);
   const [studyField, setStudyField] = useState<StudyField | null>(null);
+  const [presetsExpanded, setPresetsExpanded] = useState(false);
 
   const draftId = useRef<string | null>(null);
   const trainingId = useRef<string | null>(null);
   const studyId = useRef<string | null>(null);
   const exerciseNames = exerciseChoices(recentExercises);
-
-  // Warm the secondary studio tabs chunk once the sheet opens so switching to `时间块` or `记账 ¥` is instant.
-  useEffect(() => {
-    void import('./RecordStudioTabs');
-  }, []);
 
   useEffect(() => {
     if (trainingFormHasUnsavedEdits({ exercise, reps, mode, weight: load, bandLevel: band }, trainingBaseline)) {
@@ -292,24 +288,30 @@ function RecordForm({ prefillKg, initialType }: { prefillKg: number | null; init
       {type === 'weight' ? (
         <Stack gap="ms">
           <Stack gap="xs">
-            <Text variant="caption" tone="muted">
-              ⚡ 一键秒存（点按直接保存并关闭，无需打字）
-            </Text>
-            <Row gap="xs" wrap>
-              {buildOneTapWeightPresets(last?.weightKg ?? prefillKg).map((preset) => (
-                <CockpitPillButton
-                  key={preset.id}
-                  label={preset.labelZh}
-                  active={preset.isPrimary}
-                  onPress={() => {
-                    if (!draftId.current) draftId.current = createId();
-                    void saveWeight(preset.weightKg, draftId.current);
-                    showToast({ text: `✓ 已一键记入 ${preset.weightKg.toFixed(1)} kg` });
-                    closeRecordSheet();
-                  }}
-                />
-              ))}
+            <Row justify="between" align="center">
+              <CockpitPillButton
+                label={presetsExpanded ? '⚡ 收起一键秒存预设 ▲' : '⚡ 展开一键秒存预设 ▼'}
+                active={presetsExpanded}
+                onPress={() => setPresetsExpanded((open) => !open)}
+              />
             </Row>
+            {presetsExpanded ? (
+              <Row gap="xs" wrap>
+                {buildOneTapWeightPresets(last?.weightKg ?? prefillKg).map((preset) => (
+                  <CockpitPillButton
+                    key={preset.id}
+                    label={preset.labelZh}
+                    active={preset.isPrimary}
+                    onPress={() => {
+                      if (!draftId.current) draftId.current = createId();
+                      void saveWeight(preset.weightKg, draftId.current);
+                      showToast({ text: `✓ 已一键记入 ${preset.weightKg.toFixed(1)} kg` });
+                      closeRecordSheet();
+                    }}
+                  />
+                ))}
+              </Row>
+            ) : null}
           </Stack>
           <TextField
             label="体重（kg）"
@@ -346,29 +348,35 @@ function RecordForm({ prefillKg, initialType }: { prefillKg: number | null; init
       ) : type === 'training' ? (
         <Stack gap="ms">
           <Stack gap="xs">
-            <Text variant="caption" tone="muted">
-              ⚡ 常用组一键秒存（点按直接记入今日训练）
-            </Text>
-            <Row gap="xs" wrap>
-              {ONE_TAP_WORKOUT_PRESETS.map((preset) => (
-                <CockpitPillButton
-                  key={preset.id}
-                  label={preset.labelZh}
-                  active={preset.isPrimary}
-                  onPress={() => {
-                    void saveSet({
-                      exercise: preset.exerciseZh,
-                      reps: preset.reps,
-                      weightKg: preset.weightKg,
-                      bandLevel: preset.bandLevel,
-                      existingId: createId(),
-                    });
-                    showToast({ text: `✓ 已一键记入：${preset.exerciseZh} × ${preset.reps}次` });
-                    closeRecordSheet();
-                  }}
-                />
-              ))}
+            <Row justify="between" align="center">
+              <CockpitPillButton
+                label={presetsExpanded ? '⚡ 收起快捷训练预设 ▲' : '⚡ 展开快捷训练预设 ▼'}
+                active={presetsExpanded}
+                onPress={() => setPresetsExpanded((open) => !open)}
+              />
             </Row>
+            {presetsExpanded ? (
+              <Row gap="xs" wrap>
+                {ONE_TAP_WORKOUT_PRESETS.map((preset) => (
+                  <CockpitPillButton
+                    key={preset.id}
+                    label={preset.labelZh}
+                    active={preset.isPrimary}
+                    onPress={() => {
+                      void saveSet({
+                        exercise: preset.exerciseZh,
+                        reps: preset.reps,
+                        weightKg: preset.weightKg,
+                        bandLevel: preset.bandLevel,
+                        existingId: createId(),
+                      });
+                      showToast({ text: `✓ 已一键记入：${preset.exerciseZh} × ${preset.reps}次` });
+                      closeRecordSheet();
+                    }}
+                  />
+                ))}
+              </Row>
+            ) : null}
           </Stack>
           <Stack gap="xs">
             <Text variant="caption">选择动作</Text>
@@ -527,28 +535,34 @@ function RecordForm({ prefillKg, initialType }: { prefillKg: number | null; init
       ) : type === 'study' ? (
         <Stack gap="ms">
           <Stack gap="xs">
-            <Text variant="caption" tone="muted">
-              ⚡ 常用专注一键秒存（点按直接保存并同步时间块）
-            </Text>
-            <Row gap="xs" wrap>
-              {ONE_TAP_FOCUS_PRESETS.map((preset) => (
-                <CockpitPillButton
-                  key={preset.id}
-                  label={`⚡ ${preset.topicZh} · ${preset.durationMinutes}m`}
-                  active={preset.isPrimary}
-                  onPress={() => {
-                    void study.saveRecord({
-                      topic: preset.topicZh,
-                      durationMinutes: preset.durationMinutes,
-                      note: '一键专注打卡',
-                      existingId: createId(),
-                    });
-                    showToast({ text: `✓ 已一键记入：${preset.topicZh} (${preset.durationMinutes}m)` });
-                    closeRecordSheet();
-                  }}
-                />
-              ))}
+            <Row justify="between" align="center">
+              <CockpitPillButton
+                label={presetsExpanded ? '⚡ 收起专注预设 ▲' : '⚡ 展开专注预设 ▼'}
+                active={presetsExpanded}
+                onPress={() => setPresetsExpanded((open) => !open)}
+              />
             </Row>
+            {presetsExpanded ? (
+              <Row gap="xs" wrap>
+                {ONE_TAP_FOCUS_PRESETS.map((preset) => (
+                  <CockpitPillButton
+                    key={preset.id}
+                    label={`⚡ ${preset.topicZh} · ${preset.durationMinutes}m`}
+                    active={preset.isPrimary}
+                    onPress={() => {
+                      void study.saveRecord({
+                        topic: preset.topicZh,
+                        durationMinutes: preset.durationMinutes,
+                        note: '一键专注打卡',
+                        existingId: createId(),
+                      });
+                      showToast({ text: `✓ 已一键记入：${preset.topicZh} (${preset.durationMinutes}m)` });
+                      closeRecordSheet();
+                    }}
+                  />
+                ))}
+              </Row>
+            ) : null}
           </Stack>
           {study.recentTopics.length > 0 ? (
             <Stack gap="xs">
