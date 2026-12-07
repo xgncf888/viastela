@@ -1,0 +1,259 @@
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+
+import { accountWriteSignal, closeAccountWrites, reopenAccountWrites } from './account-writes';
+import { leaveDeviceSession } from './auth';
+import { createMemoryLocalStore, setLocalStoreForTests } from './local-store';
+import {
+  clearRecordOutbox,
+  countRecordOutbox,
+  saveOutboxStudyRecord,
+  saveOutboxTrainingSet,
+  recordOutboxEpoch,
+  saveOutboxWeight,
+} from './record-outbox';
+import { ensureRecordSignOutRegistered, flushRecordOutbox, settleRecordOutbox } from './record-sign-out';
+import { abortUiSaves, countUiSaves, settleUiSaves, trackUiSave } from './ui-saves';
+
+/** Uploads that reached the "server" (not cancelled first), in order. */
+const landed: string[] = [];
+/** Uploads that left the client. */
+const sent: string[] = [];
+let gate: Promise<void> | null = null;
+
+function fakeUpload(kind: string) {
+  return async (record: { id: string }, signal?: AbortSignal) => {
+    if (signal?.aborted) throw new Error('AbortError');
+    sent.push(`${kind}:${record.id}`);
+    if (gate) {
+      await Promise.race([
+        gate,
+        new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve(), { once: true })),
+      ]);
+    }
+    if (signal?.aborted) throw new Error('AbortError');
+    landed.push(`${kind}:${record.id}`);
+  };
+}
+
+jest.mock('./weights', () => ({ upsertWeightRecord: (...args: unknown[]) => uploads.weight(...(args as [never])) }));
+jest.mock('./training', () => ({ upsertTrainingSet: (...args: unknown[]) => uploads.training(...(args as [never])) }));
+jest.mock('./study', () => ({ upsertStudyRecord: (...args: unknown[]) => uploads.study(...(args as [never])) }));
+
+const uploads = {
+  weight: fakeUpload('weight'),
+  training: fakeUpload('training'),
+  study: fakeUpload('study'),
+};
+
+const user = 'user-a';
+const day = { recordedAt: '2026-12-06T08:00:00.000Z', tz: 'UTC', localDay: '2026-12-06', updatedAt: '2026-12-06T08:00:00.000Z' };
+
+async function queueThree(): Promise<void> {
+  await saveOutboxWeight(user, { id: 'w-1', weightKg: 70.1, ...day });
+  await saveOutboxTrainingSet(user, { id: 't-1', exercise: '深蹲', reps: 8, weightKg: 40, bandLevel: null, ...day });
+  await saveOutboxStudyRecord(user, { id: 's-1', topic: '测试主题', durationMinutes: 30, note: null, ...day });
+}
+
+async function untilSent(count: number): Promise<void> {
+  while (sent.length < count) await new Promise((resolve) => setTimeout(resolve, 1));
+}
+
+function hold(): () => void {
+  let release: () => void = () => {};
+  gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return () => {
+    gate = null;
+    release();
+  };
+}
+
+describe('flushRecordOutbox: abort and clear epoch', () => {
+  beforeEach(() => {
+    setLocalStoreForTests(createMemoryLocalStore());
+    landed.length = 0;
+    sent.length = 0;
+    gate = null;
+  });
+
+  afterEach(() => {
+    reopenAccountWrites();
+    setLocalStoreForTests(null);
+  });
+
+  it('pushes each row once, in order, and empties the outbox', async () => {
+    await queueThree();
+    await flushRecordOutbox(user);
+    expect(landed).toEqual(['weight:w-1', 'training:t-1', 'study:s-1']);
+    await expect(countRecordOutbox(user)).resolves.toBe(0);
+  });
+
+  it('abort cancels the row in flight and sends no further row; every row stays queued', async () => {
+    await queueThree();
+    const release = hold();
+    const controller = new AbortController();
+    const pushing = flushRecordOutbox(user, controller.signal);
+    await untilSent(1);
+    controller.abort();
+    release();
+    await pushing;
+    expect(sent).toEqual(['weight:w-1']);
+    expect(landed).toEqual([]);
+    await expect(countRecordOutbox(user)).resolves.toBe(3);
+  });
+
+  it('closing account writes (leaving the device) aborts a push that has no signal of its own', async () => {
+    await queueThree();
+    const release = hold();
+    const pushing = flushRecordOutbox(user);
+    await untilSent(1);
+    closeAccountWrites();
+    release();
+    await pushing;
+    await settleRecordOutbox();
+    expect(sent).toEqual(['weight:w-1']);
+    expect(landed).toEqual([]);
+  });
+
+  it('a clear (「仍然退出」) mid-push stops before the next row and does not bring the queue back', async () => {
+    await queueThree();
+    const release = hold();
+    const pushing = flushRecordOutbox(user);
+    await untilSent(1);
+    await clearRecordOutbox(user);
+    release();
+    await pushing;
+    // The row already on the wire reached the server before the clear (counts as synced); nothing after it.
+    expect(sent).toEqual(['weight:w-1']);
+    await expect(countRecordOutbox(user)).resolves.toBe(0);
+  });
+
+  it('settleRecordOutbox resolves only after the running push has unwound', async () => {
+    await queueThree();
+    const release = hold();
+    const controller = new AbortController();
+    const pushing = flushRecordOutbox(user, controller.signal);
+    let settled = false;
+    void settleRecordOutbox().then(() => {
+      settled = true;
+    });
+    await untilSent(1);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(settled).toBe(false);
+    controller.abort();
+    await pushing;
+    await settleRecordOutbox();
+    expect(settled).toBe(true);
+    release();
+  });
+});
+
+describe('leaving with a UI save still on the wire (B1): counted, never silently aborted', () => {
+  const noopSignOut = async () => {};
+
+  /** What the record store does for one save: tracked; a failure is queued in the outbox before it finishes. */
+  function uiSave(id: string, upload: (signal: AbortSignal) => Promise<void>): Promise<void> {
+    const startedAt = recordOutboxEpoch();
+    return trackUiSave(async (signal) => {
+      try {
+        await upload(signal);
+      } catch {
+        await saveOutboxWeight(user, { id, weightKg: 72.4, ...day }, startedAt);
+      }
+    });
+  }
+
+  beforeEach(() => {
+    setLocalStoreForTests(createMemoryLocalStore());
+    ensureRecordSignOutRegistered();
+    landed.length = 0;
+    sent.length = 0;
+    gate = null;
+  });
+
+  afterEach(async () => {
+    abortUiSaves();
+    await settleUiSaves();
+    reopenAccountWrites();
+    setLocalStoreForTests(null);
+  });
+
+  it('a save that finishes inside the budget lets sign-out go ahead', async () => {
+    const release = hold();
+    void uiSave('w-fast', fakeUpload('weight').bind(null, { id: 'w-fast' }) as never);
+    const leaving = leaveDeviceSession(user, noopSignOut, { timeoutMs: 2_000 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    await expect(leaving).resolves.toEqual({ status: 'signed-out' });
+    expect(landed).toEqual(['weight:w-fast']);
+  });
+
+  it('a save still on the wire at the deadline is counted (N=1), not aborted, and N falls to 0 when it lands', async () => {
+    const signals: AbortSignal[] = [];
+    const wire = gateOf();
+    void uiSave('w-slow', async (signal) => {
+      signals.push(signal);
+      await wire.promise;
+    });
+    await expect(leaveDeviceSession(user, noopSignOut, { timeoutMs: 40 })).resolves.toEqual({
+      status: 'blocked',
+      pending: 1,
+    });
+    expect(signals[0].aborted).toBe(false);
+    expect(accountWriteSignal().aborted).toBe(false);
+    expect(countUiSaves()).toBe(1);
+    wire.open();
+    await settleUiSaves();
+    expect(countUiSaves()).toBe(0);
+    await expect(countRecordOutbox(user)).resolves.toBe(0);
+    await expect(leaveDeviceSession(user, noopSignOut, { timeoutMs: 40 })).resolves.toEqual({ status: 'signed-out' });
+  });
+
+  it('a save that fails inside the budget moves to the record outbox and stays counted (blocked, N=1)', async () => {
+    const wire = gateOf();
+    void uiSave('w-fail', async () => {
+      await wire.promise;
+      throw new Error('503');
+    });
+    const leaving = leaveDeviceSession(user, noopSignOut, { timeoutMs: 2_000 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    wire.open();
+    await expect(leaving).resolves.toEqual({ status: 'blocked', pending: 1 });
+    await expect(countRecordOutbox(user)).resolves.toBe(1);
+  });
+
+  it('「仍然退出」 aborts the save, waits for it, and its failure is not queued as an orphan', async () => {
+    const signals: AbortSignal[] = [];
+    const wire = gateOf();
+    void uiSave('w-discard', async (signal) => {
+      signals.push(signal);
+      await Promise.race([wire.promise, new Promise((_r, reject) => signal.addEventListener('abort', () => reject(new Error('AbortError'))))]);
+    });
+    await expect(leaveDeviceSession(user, noopSignOut, { timeoutMs: 40 })).resolves.toMatchObject({ status: 'blocked' });
+    await expect(leaveDeviceSession(user, noopSignOut, { discardPending: true })).resolves.toEqual({ status: 'signed-out' });
+    expect(signals[0].aborted).toBe(true);
+    expect(countUiSaves()).toBe(0);
+    await expect(countRecordOutbox(user)).resolves.toBe(0);
+  });
+
+  it('a save that starts after the leave began is refused up front and its enqueue dropped', async () => {
+    closeAccountWrites();
+    let aborted: boolean | null = null;
+    await uiSave('w-late', async (signal) => {
+      aborted = signal.aborted;
+      throw new Error('AbortError');
+    });
+    expect(aborted).toBe(true);
+    reopenAccountWrites();
+    await expect(countRecordOutbox(user)).resolves.toBe(0);
+  });
+});
+
+function gateOf(): { promise: Promise<void>; open: () => void } {
+  let open: () => void = () => {};
+  const promise = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { promise, open };
+}

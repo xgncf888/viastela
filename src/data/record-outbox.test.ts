@@ -1,15 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 
+import { closeAccountWrites, reopenAccountWrites } from './account-writes';
 import { createMemoryLocalStore, setLocalStoreForTests } from './local-store';
 import {
   clearRecordOutbox,
+  countRecordOutbox,
   readRecordOutbox,
+  recordOutboxEpoch,
   removeOutboxStudyRecord,
   removeOutboxTrainingSet,
   removeOutboxWeight,
   saveOutboxStudyRecord,
   saveOutboxTrainingSet,
   saveOutboxWeight,
+  subscribeRecordOutbox,
 } from './record-outbox';
 
 describe('data/record-outbox', () => {
@@ -78,5 +82,78 @@ describe('data/record-outbox', () => {
     await saveOutboxStudyRecord('user-c', study);
     await removeOutboxStudyRecord('user-c', 's-1');
     expect((await readRecordOutbox('user-c')).studyRecords).toEqual([]);
+  });
+
+  it('counts what sign-out would drop: one user, or every user when there is no session', async () => {
+    const weight = (id: string) => ({
+      id,
+      weightKg: 70,
+      recordedAt: '2026-12-06T08:00:00.000Z',
+      tz: 'Asia/Singapore',
+      localDay: '2026-12-06',
+      updatedAt: '2026-12-06T08:00:00.000Z',
+    });
+    const changes: number[] = [];
+    const unsubscribe = subscribeRecordOutbox(() => changes.push(1));
+    await saveOutboxWeight('user-a', weight('w-a1'));
+    await saveOutboxWeight('user-a', weight('w-a2'));
+    await saveOutboxWeight('user-b', weight('w-b1'));
+    expect(await countRecordOutbox('user-a')).toBe(2);
+    expect(await countRecordOutbox('user-b')).toBe(1);
+    expect(await countRecordOutbox('user-c')).toBe(0);
+    expect(await countRecordOutbox(null)).toBe(3);
+    expect(changes.length).toBeGreaterThanOrEqual(3);
+    await clearRecordOutbox('user-a');
+    expect(await countRecordOutbox(null)).toBe(1);
+    unsubscribe();
+  });
+
+  it('a removal that started before sign-out cleared the outbox does not write rows back', async () => {
+    const weight = (id: string) => ({
+      id,
+      weightKg: 70,
+      recordedAt: '2026-12-06T08:00:00.000Z',
+      tz: 'Asia/Singapore',
+      localDay: '2026-12-06',
+      updatedAt: '2026-12-06T08:00:00.000Z',
+    });
+    await saveOutboxWeight('user-a', weight('w-1'));
+    await saveOutboxWeight('user-a', weight('w-2'));
+    const removing = removeOutboxWeight('user-a', 'w-1');
+    await clearRecordOutbox('user-a');
+    await removing;
+    expect(await countRecordOutbox('user-a')).toBe(0);
+  });
+  describe('late enqueue is dropped, never written', () => {
+    const day = {
+      recordedAt: '2026-12-06T08:00:00.000Z',
+      tz: 'UTC',
+      localDay: '2026-12-06',
+      updatedAt: '2026-12-06T08:00:00.000Z',
+    };
+    const weight = { id: 'w-late', weightKg: 70.5, ...day };
+
+    afterEach(() => reopenAccountWrites());
+
+    it('while the device is leaving (account writes closed)', async () => {
+      closeAccountWrites();
+      await saveOutboxWeight('user-a', weight);
+      await saveOutboxTrainingSet('user-a', { id: 't', exercise: '深蹲', reps: 5, weightKg: 20, bandLevel: null, ...day });
+      await saveOutboxStudyRecord('user-a', { id: 's', topic: '测试', durationMinutes: 10, note: null, ...day });
+      reopenAccountWrites();
+      await expect(countRecordOutbox('user-a')).resolves.toBe(0);
+    });
+
+    it('when the outbox was cleared after the save started (epoch changed)', async () => {
+      const startedAt = recordOutboxEpoch();
+      await clearRecordOutbox('user-a');
+      await saveOutboxWeight('user-a', weight, startedAt);
+      await expect(countRecordOutbox('user-a')).resolves.toBe(0);
+    });
+
+    it('a normal enqueue (same epoch, device not leaving) is written', async () => {
+      await saveOutboxWeight('user-a', weight, recordOutboxEpoch());
+      await expect(countRecordOutbox('user-a')).resolves.toBe(1);
+    });
   });
 });

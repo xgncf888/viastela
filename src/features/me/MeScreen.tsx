@@ -3,11 +3,12 @@ import { Platform, Share } from 'react-native';
 import { router } from 'expo-router';
 
 import { brand } from '@/config/brand';
-import { clearLocalModeData, isLocalOnlySession, leaveLocalMode, signOut } from '@/data/auth';
+import { clearLocalModeData, isLocalOnlySession, leaveLocalMode } from '@/data/auth';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { AvatarPicker } from '@/features/me/AvatarPicker';
 import { homeScreenInstallHint } from '@/features/me/home-screen-hint';
 import { RemindersCard } from '@/features/me/RemindersCard';
+import { unsyncedSignOutCopy, useGuardedSignOut } from '@/features/me/use-guarded-sign-out';
 import { useShellInset } from '@/features/shell/AppShell';
 import { useOptionalStudy } from '@/features/study/StudyProvider';
 import { useOptionalTraining } from '@/features/training/TrainingProvider';
@@ -52,6 +53,8 @@ export function MeScreen() {
   const [confirmLeaveLocal, setConfirmLeaveLocal] = useState(false);
   const [confirmClearLocal, setConfirmClearLocal] = useState(false);
   const [studioExpanded, setStudioExpanded] = useState(false);
+  const guardedSignOut = useGuardedSignOut();
+  const unsynced = unsyncedSignOutCopy(guardedSignOut.pending);
   const value = draft ?? daySwitch;
   const localAccount = isLocalOnlySession(session);
   const hint = installHint();
@@ -148,7 +151,8 @@ export function MeScreen() {
               error={error}
             />
             <Button label="保存" onPress={() => void onSave()} loading={saving} loadingLabel="保存中…" />
-            {hint ? <Field label="添加到主屏幕" value={hint} /> : null}
+            {/* The install hint never shows behind the sign-out question. */}
+            {hint && guardedSignOut.phase !== 'blocked' ? <Field label="添加到主屏幕" value={hint} /> : null}
           </Stack>
         </Card>
         {Platform.OS === 'web' ? <RemindersCard /> : null}
@@ -180,11 +184,9 @@ export function MeScreen() {
               <Button
                 label="退出登录"
                 variant="secondary"
-                loading={signingOut}
-                onPress={() => {
-                  setSigningOut(true);
-                  void signOut().finally(() => setSigningOut(false));
-                }}
+                loading={guardedSignOut.phase === 'syncing' || guardedSignOut.phase === 'leaving'}
+                loadingLabel={guardedSignOut.phase === 'syncing' ? '正在同步…' : undefined}
+                onPress={guardedSignOut.start}
               />
               <Button label="删除账号" variant="ghost" tone="danger" onPress={() => router.push('/account/delete')} />
             </>
@@ -250,6 +252,14 @@ export function MeScreen() {
           </>
         ) : null}
       </Content>
+      {/* Outside the scroll content, at the screen root. Esc and the backdrop both mean 「先不退出」.
+          Nothing is dropped without the danger button. */}
+      {guardedSignOut.phase === 'blocked' ? (
+        <Dialog visible title={unsynced.title} body={unsynced.body} onClose={guardedSignOut.keep}>
+          <Button label={unsynced.keep} variant="secondary" fill onPress={guardedSignOut.keep} />
+          <Button label={unsynced.discard} variant="ghost" tone="danger" onPress={guardedSignOut.discard} />
+        </Dialog>
+      ) : null}
     </Screen>
   );
 }

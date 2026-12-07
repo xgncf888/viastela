@@ -2,6 +2,7 @@ import type { RecentExerciseRow, TrainingSet } from '@/core/training';
 import { isRecordDeleted, RECORD_DELETED, requireDeletedIds } from '@/core/weight-write';
 
 import { getAuthenticatedRemoteSession, isLocalModeSelected, isLocalOnlySession, NOT_SIGNED_IN, requireRemoteUserId } from './auth';
+import { accountWriteSignal, anySignal, withAbortSignal } from './account-writes';
 import { getSupabase } from './client';
 import { liveRows } from './live-rows';
 import {
@@ -72,7 +73,7 @@ export async function listRecentExercises(): Promise<RecentExerciseRow[]> {
   return (data ?? []).map((row) => ({ exercise: row.exercise, recordedAt: row.recorded_at }));
 }
 
-export async function upsertTrainingSet(set: TrainingSet): Promise<void> {
+export async function upsertTrainingSet(set: TrainingSet, signal?: AbortSignal): Promise<void> {
   const session = await getAuthenticatedRemoteSession();
   if (isLocalModeSelected() && (!session || isLocalOnlySession(session))) {
     await localUpsertTrainingSet(set);
@@ -80,20 +81,23 @@ export async function upsertTrainingSet(set: TrainingSet): Promise<void> {
   }
   if (!session || isLocalOnlySession(session)) throw new Error(NOT_SIGNED_IN);
   const userId = await requireRemoteUserId();
-  const { error } = await getSupabase().from('training_sets').upsert(
-    {
-      id: set.id,
-      user_id: userId,
-      exercise: set.exercise,
-      reps: set.reps,
-      weight_kg: set.weightKg,
-      band_level: set.bandLevel,
-      recorded_at: set.recordedAt,
-      tz: set.tz,
-      local_day: set.localDay,
-      updated_at: set.updatedAt,
-    },
-    { onConflict: 'id' },
+  const { error } = await withAbortSignal(
+    getSupabase().from('training_sets').upsert(
+      {
+        id: set.id,
+        user_id: userId,
+        exercise: set.exercise,
+        reps: set.reps,
+        weight_kg: set.weightKg,
+        band_level: set.bandLevel,
+        recorded_at: set.recordedAt,
+        tz: set.tz,
+        local_day: set.localDay,
+        updated_at: set.updatedAt,
+      },
+      { onConflict: 'id' },
+    ),
+    anySignal(signal, accountWriteSignal()),
   );
   if (error) {
     if (isRecordDeleted(error)) throw new Error(RECORD_DELETED);

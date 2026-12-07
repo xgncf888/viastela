@@ -91,6 +91,29 @@ export function dismissShownToast(): void {
   dismissToast();
 }
 
+/** While a dialog is open, new toasts wait here and show once the last dialog closes. */
+let holds = 0;
+let held: ToastMessage[] = [];
+
+/**
+ * Holds new toasts back until the returned release is called (a Dialog calls it while it is open).
+ * A toast already showing stays where it is, under the dialog's backdrop.
+ */
+export function holdToasts(): () => void {
+  holds += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    holds -= 1;
+    if (holds > 0 || held.length === 0) return;
+    const waiting = held;
+    held = [];
+    for (const message of waiting) state = enqueueToast(state, message);
+    publish();
+  };
+}
+
 export function showToast(toast: ToastInput): void {
   const tone = toast.tone ?? 'ok';
   const duration = toast.duration ?? (tone === 'error' ? 4200 : 2600);
@@ -103,6 +126,10 @@ export function showToast(toast: ToastInput): void {
     id: nextId,
   };
   nextId += 1;
+  if (holds > 0) {
+    held.push(message);
+    return;
+  }
   state = enqueueToast(state, message);
   publish();
 }

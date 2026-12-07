@@ -52,7 +52,12 @@ function applySoftDelete(target: Record<string, unknown>[], url: string, postDat
   }
 }
 
-async function installStudioCloudApi(page: Page, cloud: StudioCloudStore): Promise<void> {
+async function installStudioCloudApi(
+  page: Page,
+  cloud: StudioCloudStore,
+  person?: { userId: string; email: string },
+): Promise<void> {
+  const session = authSession(person);
   await page.route('**/*', async (route) => {
     const req = route.request();
     const url = req.url();
@@ -171,7 +176,7 @@ async function installStudioCloudApi(page: Page, cloud: StudioCloudStore): Promi
       await route.fulfill({
         status: 200,
         headers: cors,
-        body: JSON.stringify({ user_id: userId, day_switch: '04:00:00' }),
+        body: JSON.stringify({ user_id: session.user.id, day_switch: '04:00:00' }),
       });
       return;
     }
@@ -180,11 +185,11 @@ async function installStudioCloudApi(page: Page, cloud: StudioCloudStore): Promi
       return;
     }
     if (url.includes('/auth/v1/user')) {
-      await route.fulfill({ status: 200, headers: cors, body: JSON.stringify(authSession().user) });
+      await route.fulfill({ status: 200, headers: cors, body: JSON.stringify(session.user) });
       return;
     }
     if (url.includes('/auth/v1/token')) {
-      await route.fulfill({ status: 200, headers: cors, body: JSON.stringify(authSession()) });
+      await route.fulfill({ status: 200, headers: cors, body: JSON.stringify(session) });
       return;
     }
     await route.fulfill({ status: 200, headers: cors, body: '{}' });
@@ -273,4 +278,236 @@ test('offline outbox queues ledger + wish + time-block edits, syncs to mobile De
 
   await contextA.close();
   await contextB.close();
+});
+
+// ---------------------------------------------------------------------------------------------
+// P0: 退出登录 must push first and never silently drop unsynced data (Nina's 503 repro).
+// ---------------------------------------------------------------------------------------------
+
+const userB = { userId: '22222222-2222-4222-8222-222222222222', email: 'b@example.com' };
+const studioOutboxKey = (id: string) => `viastela.studio-outbox.v1.${id}`;
+
+function emptyCloud(offline: boolean): StudioCloudStore {
+  return {
+    ledgerTransactions: [],
+    ledgerSettings: null,
+    timeBlocks: [],
+    masteryGoals: [],
+    lifeMilestones: [],
+    okrObjectives: [],
+    habitCheckins: [],
+    studioOffline: offline,
+  };
+}
+
+/** Seeds the stored session once per tab, so a reload after sign-out does not sign back in. */
+async function seedSessionOnce(page: Page, person?: { userId: string; email: string }): Promise<void> {
+  await page.addInitScript((stored) => {
+    if (sessionStorage.getItem('e2e-seeded') === '1') return;
+    sessionStorage.setItem('e2e-seeded', '1');
+    localStorage.setItem('sb-127-auth-token', JSON.stringify(stored));
+  }, authSession(person));
+}
+
+async function logLedger(page: Page, sentence: string): Promise<void> {
+  await page.getByRole('button', { name: '记录' }).first().click();
+  await page.getByRole('button', { name: '记账' }).click();
+  await page.getByRole('textbox', { name: '一句话智能记账（选填，输入后回车直接入账）' }).fill(sentence);
+  await page.getByRole('button', { name: '保存账单' }).click();
+}
+
+async function outboxLength(page: Page, id: string): Promise<number> {
+  return page.evaluate((key) => {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as unknown[]).length : 0;
+  }, studioOutboxKey(id));
+}
+
+async function localLedgerHas(page: Page, note: string): Promise<boolean> {
+  return page.evaluate((text) => (localStorage.getItem('viastela.bookkeeping.v1') ?? '').includes(text), note);
+}
+
+async function broadcastAuthEvent(page: Page, event: string, session: unknown): Promise<void> {
+  await page.evaluate(
+    ({ name, payload }) => {
+      const channel = new BroadcastChannel('sb-127-auth-token');
+      channel.postMessage({ event: name, session: payload });
+      channel.close();
+    },
+    { name: event, payload: session },
+  );
+}
+
+test('503 with queued Studio edits: 退出登录 is blocked with a live count, 先不退出 keeps everything, recovery pushes then signs out', async ({
+  browser,
+}) => {
+  const cloud = emptyCloud(true);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  await seedSessionOnce(page);
+  await installStudioCloudApi(page, cloud);
+
+  await page.goto('/');
+  await logLedger(page, '瑞幸生椰拿铁 18 微信');
+  await page.getByRole('button', { name: '记录' }).first().click();
+  await page.getByRole('button', { name: '时间块' }).click();
+  await page.getByRole('textbox', { name: '内容' }).fill('跨端云同步联调时间块');
+  await page.getByRole('button', { name: '保存' }).click();
+
+  await page.getByRole('button', { name: '我的' }).click();
+  await expect.poll(() => outboxLength(page, userId)).toBeGreaterThan(0);
+  const pending = await outboxLength(page, userId);
+  const title = `还有 ${pending} 条没同步`;
+  const signOutButton = page.getByRole('button', { name: '退出登录' });
+
+  // Blocked: the dialog names N, defaults focus to 先不退出, and nothing is cleared.
+  await signOutButton.click();
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await expect(page.getByText('这些改动只存在这台设备上，现在退出会丢失。连上网络后再点一次「退出登录」，会先同步再退出。')).toBeVisible();
+  await expect(page.getByRole('button', { name: '先不退出', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: `仍然退出，丢弃 ${pending} 条`, exact: true })).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? null))
+    .toBe('先不退出');
+
+  // Esc = 先不退出. react-native-web's Modal handles Esc once its fade-in finishes and it becomes the active modal.
+  await expect(page.locator('[aria-modal="true"][role="dialog"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('heading', { name: title })).toHaveCount(0);
+  await expect(page).toHaveURL(/\/me$/);
+  expect(await outboxLength(page, userId)).toBe(pending);
+  expect(await localLedgerHas(page, '瑞幸生椰拿铁')).toBe(true);
+
+  // Backdrop = 先不退出.
+  await signOutButton.click();
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await page.locator('[aria-modal="true"] [aria-label="关闭"]').click({ position: { x: 8, y: 8 } });
+  await expect(page.getByRole('heading', { name: title })).toHaveCount(0);
+  expect(await outboxLength(page, userId)).toBe(pending);
+
+  // 先不退出 keeps the data local and the person on the page.
+  await signOutButton.click();
+  await page.getByRole('button', { name: '先不退出', exact: true }).click();
+  await expect(page.getByRole('heading', { name: title })).toHaveCount(0);
+  await expect(page).toHaveURL(/\/me$/);
+  await expect(signOutButton).toBeVisible();
+  expect(await outboxLength(page, userId)).toBe(pending);
+  expect(await localLedgerHas(page, '瑞幸生椰拿铁')).toBe(true);
+  expect(cloud.ledgerTransactions).toHaveLength(0);
+  expect(cloud.timeBlocks).toHaveLength(0);
+
+  // The network comes back while the dialog is open: the queue drains, N hits 0, the dialog closes and signs out.
+  await signOutButton.click();
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  cloud.studioOffline = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.getByText('用邮箱登录')).toBeVisible();
+  expect(cloud.ledgerTransactions).toHaveLength(1);
+  expect(cloud.ledgerTransactions[0]?.note).toBe('瑞幸生椰拿铁');
+  expect(cloud.timeBlocks).toHaveLength(1);
+  expect(cloud.timeBlocks[0]?.title).toBe('跨端云同步联调时间块');
+  expect(await outboxLength(page, userId)).toBe(0);
+  expect(await localLedgerHas(page, '瑞幸生椰拿铁')).toBe(false);
+
+  // Same account on a fresh device gets everything back from the cloud.
+  const contextB = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const pageB = await contextB.newPage();
+  await seedSessionOnce(pageB);
+  await installStudioCloudApi(pageB, cloud);
+  await pageB.goto('/ledger');
+  await expect(pageB.getByText('瑞幸生椰拿铁').first()).toBeVisible();
+
+  await context.close();
+  await contextB.close();
+});
+
+test('successful sync then 退出登录 signs out at once with no dialog and no loss', async ({ browser }) => {
+  const cloud = emptyCloud(false);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  await seedSessionOnce(page);
+  await installStudioCloudApi(page, cloud);
+
+  await page.goto('/');
+  await logLedger(page, '全家饭团 7 微信');
+  await page.getByRole('button', { name: '我的' }).click();
+  await page.getByRole('button', { name: '退出登录' }).click();
+  await expect(page.getByText('用邮箱登录')).toBeVisible();
+  await expect(page.getByRole('heading', { name: /条没同步$/ })).toHaveCount(0);
+  expect(cloud.ledgerTransactions.map((row) => row.note)).toContain('全家饭团');
+  await context.close();
+});
+
+test('503: 仍然退出 drops the N queued edits, lands on /login, and the next account on this device sees none of them', async ({
+  browser,
+}) => {
+  const cloudA = emptyCloud(true);
+  const cloudB = emptyCloud(false);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  await seedSessionOnce(page);
+  await installStudioCloudApi(page, cloudA);
+
+  await page.goto('/');
+  await logLedger(page, '便利店矿泉水 3 微信');
+  await page.getByRole('button', { name: '我的' }).click();
+  await expect.poll(() => outboxLength(page, userId)).toBeGreaterThan(0);
+  const pending = await outboxLength(page, userId);
+
+  await page.getByRole('button', { name: '退出登录' }).click();
+  await expect(page.getByRole('heading', { name: `还有 ${pending} 条没同步` })).toBeVisible();
+  await page.getByRole('button', { name: `仍然退出，丢弃 ${pending} 条`, exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByText('用邮箱登录')).toBeVisible();
+  expect(await outboxLength(page, userId)).toBe(0);
+  expect(await localLedgerHas(page, '便利店矿泉水')).toBe(false);
+  expect(cloudA.ledgerTransactions).toHaveLength(0);
+
+  // Account B signs in on the same device (B's own cloud rows, as RLS would return).
+  await installStudioCloudApi(page, cloudB, userB);
+  await page.route('**/auth/v1/otp**', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await page.route('**/auth/v1/verify**', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(authSession(userB)) });
+  });
+  await page.getByRole('textbox', { name: '邮箱' }).fill(userB.email);
+  await page.getByRole('button', { name: '发送验证码' }).click();
+  await page.getByRole('textbox', { name: '验证码', exact: true }).fill('123456');
+  await expect(page).not.toHaveURL(/\/login$/);
+  await page.goto('/ledger');
+  await expect(page.getByText('便利店矿泉水')).toHaveCount(0);
+  expect(await localLedgerHas(page, '便利店矿泉水')).toBe(false);
+  expect(await outboxLength(page, userId)).toBe(0);
+  expect(await outboxLength(page, userB.userId)).toBe(0);
+  expect(cloudB.ledgerTransactions).toHaveLength(0);
+  await context.close();
+});
+
+test('a blocked sign-out does not mark the leave as explicit: a later real expiry keeps the person in the app', async ({
+  browser,
+}) => {
+  const cloud = emptyCloud(true);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  await seedSessionOnce(page);
+  await installStudioCloudApi(page, cloud);
+
+  await page.goto('/');
+  await logLedger(page, '地铁通勤 4 微信');
+  await page.getByRole('button', { name: '我的' }).click();
+  await expect.poll(() => outboxLength(page, userId)).toBeGreaterThan(0);
+  const pending = await outboxLength(page, userId);
+  await page.getByRole('button', { name: '退出登录' }).click();
+  await page.getByRole('button', { name: '先不退出', exact: true }).click();
+  await expect(page.getByRole('heading', { name: `还有 ${pending} 条没同步` })).toHaveCount(0);
+
+  // The refresh token is revoked elsewhere: Supabase emits SIGNED_OUT. holdApp must engage.
+  await broadcastAuthEvent(page, 'SIGNED_OUT', null);
+  await page.waitForTimeout(500);
+  await expect(page).not.toHaveURL(/\/login$/);
+  await expect(page.getByText('用邮箱登录')).toHaveCount(0);
+  expect(await outboxLength(page, userId)).toBe(pending);
+  expect(await localLedgerHas(page, '地铁通勤')).toBe(true);
+  await context.close();
 });

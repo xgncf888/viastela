@@ -53,14 +53,16 @@ function ThemedRoot() {
 }
 
 function RootNavigator({ paper }: { paper: string }) {
-  const { ready, session, holdApp } = useAuth();
+  const { ready, session, holdApp, reauthRequested } = useAuth();
   const deleted = useAccountDeletedFlag();
   useEffect(() => {
-    if (!holdApp || typeof window === 'undefined') return;
+    if (!holdApp || reauthRequested || typeof window === 'undefined') return;
     if (window.location.pathname.startsWith('/login')) router.replace('/');
-  }, [holdApp]);
+  }, [holdApp, reauthRequested]);
   if (!ready) return <BootScreen />;
-  const inApp = (Boolean(session) || holdApp || readHoldApp()) && !deleted;
+  // After 「重新登录」 the app stays closed until a completed sign-in, whatever the in-memory session does.
+  // (`needsReauth` alone cannot gate this: Today must keep showing the expired banner and 「重试」 rows.)
+  const inApp = (Boolean(session) || holdApp || readHoldApp()) && !deleted && !reauthRequested;
   return (
     <Stack screenOptions={{ headerShown: false, animation: 'none', contentStyle: { backgroundColor: paper } }}>
       <Stack.Protected guard={inApp} redirectTo={deleted ? '/account/deleted' : '/login'}>

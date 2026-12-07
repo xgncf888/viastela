@@ -2,6 +2,7 @@ import { isRecordDeleted, RECORD_DELETED, requireDeletedIds } from '@/core/weigh
 import type { WeightRecord } from '@/core/weight-stats';
 
 import { getAuthenticatedRemoteSession, isLocalModeSelected, isLocalOnlySession, NOT_SIGNED_IN, requireRemoteUserId } from './auth';
+import { accountWriteSignal, anySignal, withAbortSignal } from './account-writes';
 import { getSupabase } from './client';
 import { liveRows } from './live-rows';
 import {
@@ -79,7 +80,7 @@ export async function latestWeightRecord(): Promise<WeightRecord | null> {
   return data ? toRecord(data) : null;
 }
 
-export async function upsertWeightRecord(record: WeightRecord): Promise<void> {
+export async function upsertWeightRecord(record: WeightRecord, signal?: AbortSignal): Promise<void> {
   const session = await getAuthenticatedRemoteSession();
   if (isLocalModeSelected() && (!session || isLocalOnlySession(session))) {
     await localUpsertWeightRecord(record);
@@ -87,17 +88,20 @@ export async function upsertWeightRecord(record: WeightRecord): Promise<void> {
   }
   if (!session || isLocalOnlySession(session)) throw new Error(NOT_SIGNED_IN);
   const userId = await requireRemoteUserId();
-  const { error } = await getSupabase().from('weight_records').upsert(
-    {
-      id: record.id,
-      user_id: userId,
-      weight_kg: record.weightKg,
-      recorded_at: record.recordedAt,
-      tz: record.tz,
-      local_day: record.localDay,
-      updated_at: record.updatedAt,
-    },
-    { onConflict: 'id' },
+  const { error } = await withAbortSignal(
+    getSupabase().from('weight_records').upsert(
+      {
+        id: record.id,
+        user_id: userId,
+        weight_kg: record.weightKg,
+        recorded_at: record.recordedAt,
+        tz: record.tz,
+        local_day: record.localDay,
+        updated_at: record.updatedAt,
+      },
+      { onConflict: 'id' },
+    ),
+    anySignal(signal, accountWriteSignal()),
   );
   if (error) {
     if (isRecordDeleted(error)) throw new Error(RECORD_DELETED);

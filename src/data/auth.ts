@@ -10,6 +10,8 @@ import {
   supabaseAuthStorageKey,
 } from '@/core/local-session';
 
+import { closeAccountWrites, reopenAccountWrites } from './account-writes';
+import { countUiSaves } from './ui-saves';
 import { getSupabase, resetSupabaseClient } from './client';
 import { clearLocalDb } from './local-db';
 import { currentOrigin, oauthRedirectTo, type OAuthProvider } from './oauth';
@@ -23,12 +25,112 @@ export type AuthSession = {
 };
 
 const LEGACY_STANDALONE_DB_KEY = 'viastela.desktop.standalone.db.v1';
-const localModeListeners = new Set<(session: AuthSession | null) => void>();
+/** `fresh` is set only when the person just finished a sign-in (email code), not on a token refresh. */
+export type AuthEmitMeta = { fresh?: boolean };
+type AuthListener = (session: AuthSession | null, meta?: AuthEmitMeta) => void;
+
+const localModeListeners = new Set<AuthListener>();
 const signOutCleanups = new Set<(userId: string | null) => Promise<void>>();
 
 export function registerSignOutCleanup(fn: (userId: string | null) => Promise<void>): void {
   signOutCleanups.add(fn);
 }
+
+/** Pre-sign-out push budget. Only this one push uses it; background sync keeps its own rules. */
+export const SIGN_OUT_FLUSH_TIMEOUT_MS = 8_000;
+
+/**
+ * A local queue that would be wiped on sign-out (Studio outbox, record outbox).
+ * `pendingCount(null)` means there is no live cloud session: count every account's queue
+ * on this device, because sign-out without a user id clears all of them.
+ */
+export type SignOutPendingSource = {
+  pendingCount: (userId: string | null) => Promise<number>;
+  /**
+   * One push attempt for `userId`'s queue. No retries. Every request carries `signal`, and the push checks it
+   * (and its own clear epoch) before each item, so after an abort nothing more is sent.
+   */
+  flush: (userId: string, signal: AbortSignal) => Promise<void>;
+  /** Resolves once no push for this queue is still running (aborted pushes unwind quickly). */
+  settle?: () => Promise<void>;
+  /** Drops the queue before sign-out (「仍然退出」). `null`: every account's queue on this device. */
+  discard?: (userId: string | null) => Promise<void>;
+  /** Fires whenever the queue may have changed, so the sign-out dialog can show a live count. */
+  subscribe?: (listener: () => void) => () => void;
+};
+
+const signOutPendingSources = new Set<SignOutPendingSource>();
+
+export function registerSignOutPending(source: SignOutPendingSource): () => void {
+  signOutPendingSources.add(source);
+  return () => {
+    signOutPendingSources.delete(source);
+  };
+}
+
+export async function countSignOutPending(userId: string | null): Promise<number> {
+  const counts = await Promise.all(
+    [...signOutPendingSources].map((source) => source.pendingCount(userId).catch(() => 0)),
+  );
+  return counts.reduce((sum, value) => sum + value, 0);
+}
+
+/** Live count for the signed-in person (or every queue on the device when there is no session). */
+export async function countPendingForSignOut(): Promise<number> {
+  return countSignOutPending(await sessionUserId());
+}
+
+export function subscribeSignOutPending(listener: () => void): () => void {
+  const unsubs = [...signOutPendingSources].flatMap((source) => (source.subscribe ? [source.subscribe(listener)] : []));
+  return () => {
+    for (const unsub of unsubs) unsub();
+  };
+}
+
+/** How long sign-out waits for an aborted push to unwind before it goes on. Aborted fetches reject at once. */
+const SIGN_OUT_SETTLE_MS = 2_000;
+
+async function withinMs(work: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  try {
+    await Promise.race([work.then(() => undefined, () => undefined), timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/** Waits (bounded) until no queue has a push running. */
+async function settlePendingPushes(): Promise<void> {
+  await withinMs(
+    Promise.all([...signOutPendingSources].map((source) => (source.settle ? source.settle() : Promise.resolve()))),
+    SIGN_OUT_SETTLE_MS,
+  );
+}
+
+/**
+ * Push every queue once. After `timeoutMs` the push is aborted (not just no longer awaited): requests in
+ * flight are cancelled and no further item is sent, so nothing from this attempt can land after the dialog.
+ */
+async function flushPendingWithTimeout(userId: string, timeoutMs: number): Promise<void> {
+  const controller = new AbortController();
+  const flushes = Promise.all(
+    [...signOutPendingSources].map((source) => source.flush(userId, controller.signal).catch(() => undefined)),
+  );
+  await withinMs(flushes, timeoutMs);
+  controller.abort();
+  await withinMs(flushes, SIGN_OUT_SETTLE_MS);
+}
+
+export type SignOutResult = { status: 'signed-out' } | { status: 'blocked'; pending: number };
+
+export type LeaveDeviceSessionOptions = {
+  /** The person confirmed 「仍然退出」 (or the account is already deleted): skip the push and drop the queues. */
+  discardPending?: boolean;
+  timeoutMs?: number;
+};
 
 let activeAuthSession: AuthSession | null | undefined;
 
@@ -141,16 +243,17 @@ export function isSignedOutError(error: unknown): boolean {
   return error instanceof Error && error.message === NOT_SIGNED_IN;
 }
 
-function publish(next: AuthSession | null): void {
+function publish(next: AuthSession | null, meta?: AuthEmitMeta): void {
   activeAuthSession = next;
-  for (const listener of localModeListeners) listener(next);
+  for (const listener of localModeListeners) listener(next, meta);
 }
 
+/** Called only after a completed sign-in, so the provider can tell it from a token refresh. */
 function publishRemoteSession(session: Session | null): void {
   const next = toAuthSession(session);
   if (!next || isLocalOnlySession(next)) return;
   clearLocalModeFlag();
-  publish(next);
+  publish(next, { fresh: true });
 }
 
 /**
@@ -206,10 +309,10 @@ export function enterLocalMode(): AuthSession | null {
   return session;
 }
 
-export function subscribeAuth(listener: (session: AuthSession | null) => void): () => void {
-  const emit = (next: AuthSession | null) => {
+export function subscribeAuth(listener: AuthListener): () => void {
+  const emit = (next: AuthSession | null, meta?: AuthEmitMeta) => {
     activeAuthSession = next;
-    listener(next);
+    listener(next, meta);
   };
   localModeListeners.add(emit);
 
@@ -322,23 +425,65 @@ async function sessionUserId(): Promise<string | null> {
 }
 
 /**
- * Clears this device after `auth.signOut()`. The quote cache clear is in
- * `finally`, so a thrown sign-out still drops that user's prices.
+ * Signs this device out without silently losing unsynced data:
+ * 1. While the token still exists, push every pending queue once (at most `timeoutMs`, no retries).
+ * 2. If anything is still pending, stop and return `blocked` with the count. Nothing is signed out or cleared.
+ *    Saves still on the wire (UI saves) are waited for in step 1 and counted here; they are never aborted by it.
+ * 3. Otherwise (or with `discardPending`): abort every account write and wait for it to unwind, drop the
+ *    queues (discard only), call `auth.signOut()`, then clear this device. The clears are in `finally`,
+ *    so a thrown sign-out still drops that user's prices and queues.
  */
-export async function leaveDeviceSession(userId: string | null, authSignOut: () => Promise<void>): Promise<void> {
-  try {
-    await authSignOut();
-  } finally {
-    await clearServiceWorkerRuntimeCache();
-    await Promise.all([...signOutCleanups].map((fn) => fn(userId)));
-    if (userId) {
-      await clearQuoteCache(userId);
-      await clearRecordOutbox(userId);
-    } else {
-      await clearQuoteCache();
-      await clearRecordOutbox();
-    }
+export async function leaveDeviceSession(
+  userId: string | null,
+  authSignOut: () => Promise<void>,
+  options: LeaveDeviceSessionOptions = {},
+): Promise<SignOutResult> {
+  if (!options.discardPending) {
+    if (userId) await flushPendingWithTimeout(userId, options.timeoutMs ?? SIGN_OUT_FLUSH_TIMEOUT_MS);
+    const pending = await countSignOutPending(userId);
+    if (pending > 0) return { status: 'blocked', pending };
   }
+  // Leaving. Order matters (P0 sign-out race): abort every account write in flight and refuse new ones,
+  // wait for the pushes to unwind, drop the queues, and only then sign out. No request for this account
+  // is sent after this point. (A request the server received before the abort counts as synced; see
+  // account-writes.ts.)
+  // A UI save that started while we were counting is still on the wire: closing now would abort it and lose
+  // what the person saw as 「已记」. This check is synchronous with the close, so nothing can slip in between.
+  if (!options.discardPending) {
+    const late = countUiSaves();
+    if (late > 0) return { status: 'blocked', pending: Math.max(late, await countSignOutPending(userId)) };
+  }
+  closeAccountWrites();
+  try {
+    await settlePendingPushes();
+    if (options.discardPending) {
+      await Promise.all(
+        [...signOutPendingSources].map((source) => (source.discard ? source.discard(userId).catch(() => undefined) : undefined)),
+      );
+    }
+    // Mark the leave only once we are really leaving, so a blocked attempt never leaves the flag stuck.
+    beginExplicitLeave();
+    try {
+      await authSignOut();
+    } catch (error) {
+      // No null emit will consume the flag when sign-out fails; a later real expiry must not read as explicit.
+      takeExplicitLeave();
+      throw error;
+    } finally {
+      await clearServiceWorkerRuntimeCache();
+      await Promise.all([...signOutCleanups].map((fn) => fn(userId)));
+      if (userId) {
+        await clearQuoteCache(userId);
+        await clearRecordOutbox(userId);
+      } else {
+        await clearQuoteCache();
+        await clearRecordOutbox();
+      }
+    }
+  } finally {
+    reopenAccountWrites();
+  }
+  return { status: 'signed-out' };
 }
 
 /** Leaves dev local mode and keeps the on-device records. */
@@ -373,24 +518,41 @@ export async function clearLocalModeData(): Promise<void> {
   publish(null);
 }
 
-export async function signOut(): Promise<void> {
-  beginExplicitLeave();
+/**
+ * 「退出登录」. Pushes pending queues first and returns `blocked` when some could not be pushed;
+ * pass `discardPending` only after the person confirmed dropping them.
+ */
+export async function signOut(options: { discardPending?: boolean; timeoutMs?: number } = {}): Promise<SignOutResult> {
   if (__DEV__ && (isLocalOnlySession(activeAuthSession ?? null) || isLocalModeSelected())) {
     await leaveLocalMode();
-    return;
+    return { status: 'signed-out' };
   }
   const userId = await sessionUserId();
-  await leaveDeviceSession(userId, async () => {
-    const { error } = await getSupabase().auth.signOut();
-    if (error) throw error;
-  });
+  const result = await leaveDeviceSession(
+    userId,
+    async () => {
+      const { error } = await getSupabase().auth.signOut();
+      if (!error) return;
+      // Offline: the global revoke cannot reach the server. Still end the session on this device.
+      const local = await getSupabase().auth.signOut({ scope: 'local' });
+      if (local.error) throw error;
+    },
+    options,
+  );
+  // Without an auth subscription (no stored session at boot) nobody hears SIGNED_OUT; publish it ourselves.
+  if (result.status === 'signed-out' && activeAuthSession) publish(null);
+  return result;
 }
 
+/** Device-only sign-out after account deletion: the cloud rows are gone, so queues are dropped without a push. */
 export async function signOutLocal(): Promise<void> {
-  beginExplicitLeave();
   const userId = await sessionUserId();
-  await leaveDeviceSession(userId, async () => {
-    const { error } = await getSupabase().auth.signOut({ scope: 'local' });
-    if (error) throw error;
-  });
+  await leaveDeviceSession(
+    userId,
+    async () => {
+      const { error } = await getSupabase().auth.signOut({ scope: 'local' });
+      if (error) throw error;
+    },
+    { discardPending: true },
+  );
 }

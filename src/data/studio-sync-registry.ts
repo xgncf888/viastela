@@ -1,4 +1,4 @@
-import { registerSignOutCleanup } from './auth';
+import { registerSignOutCleanup, registerSignOutPending } from './auth';
 import {
   applyRemoteBookkeepingState,
   readBookkeepingState,
@@ -26,7 +26,15 @@ import {
   resetLifeMilestones,
   resetOkrObjectives,
 } from './life-milestones-okr';
-import { clearStudioOnSignOut, registerStudioStateAccessors } from './studio-sync';
+import {
+  clearStudioOnSignOut,
+  countStudioOutboxOps,
+  discardStudioOutbox,
+  flushStudioOutbox,
+  registerStudioStateAccessors,
+  settleStudioOutbox,
+  subscribeStudioSyncStatus,
+} from './studio-sync';
 import {
   applyRemoteMasteryGoals,
   applyRemoteTimeBlocks,
@@ -69,6 +77,16 @@ export function ensureStudioSyncRegistered(): void {
     readHabits: readDailyHabits,
     applyHabits: applyRemoteDailyHabits,
     resetHabits: resetDailyHabits,
+  });
+  // Sign-out pushes the outbox first and refuses to clear it silently (see leaveDeviceSession).
+  registerSignOutPending({
+    pendingCount: countStudioOutboxOps,
+    flush: async (userId, signal) => {
+      await flushStudioOutbox(userId, signal);
+    },
+    settle: settleStudioOutbox,
+    discard: discardStudioOutbox,
+    subscribe: subscribeStudioSyncStatus,
   });
   registerSignOutCleanup((userId) => clearStudioOnSignOut(userId));
 }

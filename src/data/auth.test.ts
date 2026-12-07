@@ -1,7 +1,12 @@
-import { afterEach, beforeEach, expect, test } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 import {
   clearLocalModeData,
+  countSignOutPending,
+  registerSignOutCleanup,
+  registerSignOutPending,
+  SIGN_OUT_FLUSH_TIMEOUT_MS,
+  takeExplicitLeave,
   enterLocalMode,
   getAuthenticatedRemoteSession,
   hasStoredCloudSession,
@@ -12,6 +17,7 @@ import {
   requireRemoteUserId,
   signOut,
 } from './auth';
+import { accountWriteSignal } from './account-writes';
 import { localListWeightRecords, localUpsertWeightRecord } from './local-db';
 import { createMemoryLocalStore, setLocalStoreForTests } from './local-store';
 import { clearQuoteCache, readCachedQuotes, writeCachedQuotes, cachedQuote } from './quoteCache';
@@ -193,4 +199,179 @@ test('auth does not ship a hardcoded local session key', () => {
   expect(auth).not.toContain('sb-127-auth-token');
   expect(auth).not.toContain('navigator.standalone');
   expect(auth).toContain('hasStoredRemoteSession');
+});
+
+describe('leaveDeviceSession: push before sign-out, never clear unsynced data silently', () => {
+  const calls: string[] = [];
+  let unregister: (() => void) | null = null;
+  registerSignOutCleanup(async (userId) => {
+    calls.push(`cleanup:${userId ?? 'all'}`);
+  });
+
+  function queueSource(
+    initial: number,
+    flush: (userId: string, signal: AbortSignal) => Promise<number>,
+    extra: { settle?: () => Promise<void>; discard?: boolean } = {},
+  ) {
+    let queued = initial;
+    unregister = registerSignOutPending({
+      pendingCount: async (userId) => {
+        calls.push(`count:${userId ?? 'all'}`);
+        return queued;
+      },
+      flush: async (userId, signal) => {
+        calls.push(`flush:${userId}`);
+        queued = await flush(userId, signal);
+      },
+      settle: extra.settle,
+      discard: extra.discard
+        ? async (userId) => {
+            calls.push(`discard:${userId ?? 'all'}`);
+            queued = 0;
+          }
+        : undefined,
+    });
+  }
+
+  /** A push that hangs until its signal aborts, like a fetch with `.abortSignal()`. */
+  function hangUntilAborted(seen: AbortSignal[], left: number) {
+    return (_userId: string, signal: AbortSignal) =>
+      new Promise<number>((resolve) => {
+        seen.push(signal);
+        signal.addEventListener('abort', () => resolve(left), { once: true });
+      });
+  }
+
+  const authSignOut = async () => {
+    calls.push('auth.signOut');
+  };
+
+  beforeEach(() => {
+    calls.length = 0;
+    takeExplicitLeave();
+  });
+
+  afterEach(() => {
+    unregister?.();
+    unregister = null;
+    jest.useRealTimers();
+  });
+
+  test('pushes the queue before auth.signOut, then clears', async () => {
+    queueSource(2, async () => 0);
+    await expect(leaveDeviceSession('user-a', authSignOut)).resolves.toEqual({ status: 'signed-out' });
+    expect(calls).toEqual(['flush:user-a', 'count:user-a', 'auth.signOut', 'cleanup:user-a']);
+  });
+
+  test('a failed push blocks: no auth.signOut, no clear, one attempt only, flag not left set', async () => {
+    let attempts = 0;
+    queueSource(3, async () => {
+      attempts += 1;
+      throw new Error('503');
+    });
+    await expect(leaveDeviceSession('user-a', authSignOut)).resolves.toEqual({ status: 'blocked', pending: 3 });
+    expect(attempts).toBe(1);
+    expect(calls).toEqual(['flush:user-a', 'count:user-a']);
+    expect(takeExplicitLeave()).toBe(false);
+  });
+
+  test('a partial push blocks with the remaining count', async () => {
+    queueSource(5, async () => 2);
+    await expect(leaveDeviceSession('user-a', authSignOut)).resolves.toEqual({ status: 'blocked', pending: 2 });
+    expect(calls).not.toContain('auth.signOut');
+  });
+
+  test('gives up on the push after 8 s and blocks instead of spinning', async () => {
+    jest.useFakeTimers();
+    const signals: AbortSignal[] = [];
+    queueSource(1, hangUntilAborted(signals, 1));
+    let settled: unknown = null;
+    const leaving = leaveDeviceSession('user-a', authSignOut).then((result) => {
+      settled = result;
+    });
+    await jest.advanceTimersByTimeAsync(SIGN_OUT_FLUSH_TIMEOUT_MS - 1);
+    expect(settled).toBeNull();
+    await jest.advanceTimersByTimeAsync(1);
+    await leaving;
+    expect(SIGN_OUT_FLUSH_TIMEOUT_MS).toBe(8_000);
+    expect(settled).toEqual({ status: 'blocked', pending: 1 });
+    expect(calls).toEqual(['flush:user-a', 'count:user-a']);
+    // Timing out aborts the push (its requests), it does not just stop waiting for it.
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(true);
+  });
+
+  test('「仍然退出」 after a timeout: abort in-flight writes, wait for them, drop the queue, then sign out', async () => {
+    jest.useFakeTimers();
+    const signals: AbortSignal[] = [];
+    let settles = 0;
+    queueSource(2, hangUntilAborted(signals, 2), {
+      settle: async () => {
+        settles += 1;
+        calls.push('settle');
+      },
+      discard: true,
+    });
+    const first = leaveDeviceSession('user-a', authSignOut);
+    await jest.advanceTimersByTimeAsync(SIGN_OUT_FLUSH_TIMEOUT_MS);
+    await expect(first).resolves.toEqual({ status: 'blocked', pending: 2 });
+    expect(signals[0].aborted).toBe(true);
+
+    calls.length = 0;
+    let writesOpenDuringSignOut: boolean | null = null;
+    await expect(
+      leaveDeviceSession(
+        'user-a',
+        async () => {
+          writesOpenDuringSignOut = !accountWriteSignal().aborted;
+          calls.push('auth.signOut');
+        },
+        { discardPending: true },
+      ),
+    ).resolves.toEqual({ status: 'signed-out' });
+    expect(settles).toBe(1);
+    expect(calls).toEqual(['settle', 'discard:user-a', 'auth.signOut', 'cleanup:user-a']);
+    // Every account write is refused while signing out, and the switch reopens afterwards.
+    expect(writesOpenDuringSignOut).toBe(false);
+    expect(accountWriteSignal().aborted).toBe(false);
+  });
+
+  test('leaving aborts account writes still in flight (a background push) before auth.signOut', async () => {
+    const inFlight = accountWriteSignal();
+    queueSource(0, async () => 0);
+    await expect(leaveDeviceSession('user-a', authSignOut)).resolves.toEqual({ status: 'signed-out' });
+    expect(inFlight.aborted).toBe(true);
+    expect(accountWriteSignal().aborted).toBe(false);
+  });
+
+  test('discardPending skips the push and signs out (「仍然退出」)', async () => {
+    queueSource(4, async () => 0);
+    await expect(leaveDeviceSession('user-a', authSignOut, { discardPending: true })).resolves.toEqual({
+      status: 'signed-out',
+    });
+    expect(calls).toEqual(['auth.signOut', 'cleanup:user-a']);
+  });
+
+  test('with no live session nothing can be pushed, and every queue on the device is counted', async () => {
+    queueSource(1, async () => 0);
+    await expect(leaveDeviceSession(null, authSignOut)).resolves.toEqual({ status: 'blocked', pending: 1 });
+    expect(calls).toEqual(['count:all']);
+    await expect(countSignOutPending(null)).resolves.toBe(1);
+  });
+
+  test('a thrown auth.signOut still clears and does not leave the explicit-leave flag set', async () => {
+    await expect(
+      leaveDeviceSession('user-a', async () => {
+        throw new Error('sign-out failed');
+      }),
+    ).rejects.toThrow('sign-out failed');
+    expect(calls).toEqual(['cleanup:user-a']);
+    expect(takeExplicitLeave()).toBe(false);
+  });
+
+  test('an empty queue signs out right away', async () => {
+    queueSource(0, async () => 0);
+    await expect(leaveDeviceSession('user-a', authSignOut)).resolves.toEqual({ status: 'signed-out' });
+    expect(calls).toEqual(['flush:user-a', 'count:user-a', 'auth.signOut', 'cleanup:user-a']);
+  });
 });

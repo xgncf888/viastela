@@ -9,11 +9,21 @@ import type { StudyRecord } from '@/core/study';
 import type { TrainingSet } from '@/core/training';
 import type { WeightRecord } from '@/core/weight-stats';
 
+import { accountWritesClosed } from './account-writes';
 import { localStore } from './local-store';
+import { createPersistedStoreBus, type PersistedStoreListener } from './persisted-store';
 
 export type { OutboxSnapshot } from '@/core/record-outbox';
 
 const PREFIX = 'viastela.record-outbox.v1.';
+const bus = createPersistedStoreBus();
+/** Bumped by `clearRecordOutbox`, so a read-modify-write that started before sign-out cannot write rows back. */
+let clearEpoch = 0;
+
+/** Fires after any outbox write or clear. The sign-out dialog uses it for a live count. */
+export function subscribeRecordOutbox(listener: PersistedStoreListener): () => void {
+  return bus.subscribe(listener);
+}
 
 export function recordOutboxKey(userId: string): string {
   if (userId.trim().length === 0) throw new Error('userId is required');
@@ -47,57 +57,110 @@ async function writeRecordOutbox(userId: string, snapshot: OutboxSnapshot): Prom
   } catch {
     // Storage write failures must not crash the UI.
   }
+  bus.emit();
 }
 
-export async function saveOutboxWeight(userId: string, record: WeightRecord): Promise<void> {
+async function mutateRecordOutbox(
+  userId: string,
+  next: (current: OutboxSnapshot) => OutboxSnapshot,
+  admit: () => boolean = () => true,
+): Promise<void> {
+  const epoch = clearEpoch;
+  if (!admit()) return;
   const current = await readRecordOutbox(userId);
-  await writeRecordOutbox(userId, {
-    ...current,
-    weights: upsertOutboxItem(current.weights, record),
-  });
+  if (epoch !== clearEpoch || !admit()) return;
+  await writeRecordOutbox(userId, next(current));
+}
+
+/**
+ * A late enqueue is dropped, never written: once the device is leaving (`closeAccountWrites`), or when the
+ * outbox was cleared since the save started (`startedAtEpoch`). That closes the orphan window after 「仍然退出」.
+ */
+function enqueueAllowed(startedAtEpoch: number | undefined): () => boolean {
+  return () => !accountWritesClosed() && (startedAtEpoch === undefined || startedAtEpoch === clearEpoch);
+}
+
+function snapshotSize(snapshot: OutboxSnapshot): number {
+  return snapshot.weights.length + snapshot.trainingSets.length + snapshot.studyRecords.length;
+}
+
+/**
+ * Records that failed to save for a network reason and would be dropped by sign-out.
+ * `null` (no live session) counts every account's outbox, because that sign-out clears all of them.
+ */
+export async function countRecordOutbox(userId: string | null): Promise<number> {
+  if (userId) return snapshotSize(await readRecordOutbox(userId));
+  try {
+    const store = await localStore();
+    const keys = (await store.getAllKeys()).filter((key) => key.startsWith(PREFIX));
+    const sizes = await Promise.all(keys.map(async (key) => snapshotSize(parseOutboxJson(await store.getItem(key)))));
+    return sizes.reduce((sum, value) => sum + value, 0);
+  } catch {
+    return 0;
+  }
+}
+
+export async function saveOutboxWeight(userId: string, record: WeightRecord, startedAtEpoch?: number): Promise<void> {
+  await mutateRecordOutbox(
+    userId,
+    (current) => ({
+      ...current,
+      weights: upsertOutboxItem(current.weights, record),
+    }),
+    enqueueAllowed(startedAtEpoch),
+  );
 }
 
 export async function removeOutboxWeight(userId: string, id: string): Promise<void> {
-  const current = await readRecordOutbox(userId);
-  await writeRecordOutbox(userId, {
+  await mutateRecordOutbox(userId, (current) => ({
     ...current,
     weights: removeOutboxItem(current.weights, id),
-  });
+  }));
 }
 
-export async function saveOutboxTrainingSet(userId: string, set: TrainingSet): Promise<void> {
-  const current = await readRecordOutbox(userId);
-  await writeRecordOutbox(userId, {
-    ...current,
-    trainingSets: upsertOutboxItem(current.trainingSets, set),
-  });
+export async function saveOutboxTrainingSet(userId: string, set: TrainingSet, startedAtEpoch?: number): Promise<void> {
+  await mutateRecordOutbox(
+    userId,
+    (current) => ({
+      ...current,
+      trainingSets: upsertOutboxItem(current.trainingSets, set),
+    }),
+    enqueueAllowed(startedAtEpoch),
+  );
 }
 
 export async function removeOutboxTrainingSet(userId: string, id: string): Promise<void> {
-  const current = await readRecordOutbox(userId);
-  await writeRecordOutbox(userId, {
+  await mutateRecordOutbox(userId, (current) => ({
     ...current,
     trainingSets: removeOutboxItem(current.trainingSets, id),
-  });
+  }));
 }
 
-export async function saveOutboxStudyRecord(userId: string, record: StudyRecord): Promise<void> {
-  const current = await readRecordOutbox(userId);
-  await writeRecordOutbox(userId, {
-    ...current,
-    studyRecords: upsertOutboxItem(current.studyRecords, record),
-  });
+export async function saveOutboxStudyRecord(userId: string, record: StudyRecord, startedAtEpoch?: number): Promise<void> {
+  await mutateRecordOutbox(
+    userId,
+    (current) => ({
+      ...current,
+      studyRecords: upsertOutboxItem(current.studyRecords, record),
+    }),
+    enqueueAllowed(startedAtEpoch),
+  );
 }
 
 export async function removeOutboxStudyRecord(userId: string, id: string): Promise<void> {
-  const current = await readRecordOutbox(userId);
-  await writeRecordOutbox(userId, {
+  await mutateRecordOutbox(userId, (current) => ({
     ...current,
     studyRecords: removeOutboxItem(current.studyRecords, id),
-  });
+  }));
+}
+
+/** Bumped by every clear; a push that started before a clear must stop. */
+export function recordOutboxEpoch(): number {
+  return clearEpoch;
 }
 
 export async function clearRecordOutbox(userId?: string): Promise<void> {
+  clearEpoch += 1;
   try {
     const store = await localStore();
     if (userId === undefined) {
@@ -109,5 +172,7 @@ export async function clearRecordOutbox(userId?: string): Promise<void> {
     await store.removeItem(recordOutboxKey(userId));
   } catch {
     // Ignore storage clear errors during sign-out.
+  } finally {
+    bus.emit();
   }
 }

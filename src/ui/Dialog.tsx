@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 
 import { cardSurfaceStyle } from './Card';
@@ -6,6 +6,7 @@ import { Stack } from './layout';
 import { Text } from './Text';
 import { theme as baseTheme } from './theme';
 import { useTheme } from './ThemeProvider';
+import { holdToasts } from './toast';
 
 export function Dialog({
   visible,
@@ -21,8 +22,12 @@ export function Dialog({
   children: ReactNode;
 }) {
   const theme = useTheme();
+  // New toasts wait until the dialog closes, so nothing pops up over (or competes with) the question.
+  useEffect(() => (visible ? holdToasts() : undefined), [visible]);
+  // Modal renders at the app root above everything (web: a portal on <body>; native: its own window):
+  // page < toast < backdrop < card. No fade, so it is never caught half-transparent over the page.
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
       <View style={styles.root}>
         <Pressable
           accessibilityLabel="关闭"
@@ -32,7 +37,11 @@ export function Dialog({
         <View
           accessibilityLabel={title}
           role="dialog"
-          style={[styles.card, cardSurfaceStyle(theme.color.card, theme.color.line)]}
+          style={[
+            styles.card,
+            cardSurfaceStyle(theme.color.card, theme.color.line),
+            { backgroundColor: theme.color.surface },
+          ]}
         >
           <Stack gap="sm">
             <Text variant="heading" accessibilityRole="header">

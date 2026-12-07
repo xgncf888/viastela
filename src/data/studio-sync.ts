@@ -31,6 +31,7 @@ import {
 } from '@/core/studio-outbox';
 import type { MasteryGoal, TimeBlockCategory, TimeBlockItem } from '@/core/time-block-tracker';
 
+import { accountWriteSignal, accountWritesClosed, anySignal, withAbortSignal } from './account-writes';
 import { getAuthenticatedRemoteSession, isLocalModeSelected, isLocalOnlySession } from './auth';
 import { getSupabase } from './client';
 import type { Json } from './database.types';
@@ -85,6 +86,11 @@ let applyingRemotePatch = false;
 let syncInFlight: Promise<void> | null = null;
 let outboxChain: Promise<void> = Promise.resolve();
 let hydratedUserId: string | null = null;
+/**
+ * Bumped by `clearStudioOnSignOut`. Work that started before a sign-out (a timed-out pre-sign-out
+ * push, a background sync) must not write the outbox back or apply remote rows afterwards.
+ */
+let signOutEpoch = 0;
 
 export function isStudioCloudHydrated(): boolean {
   return hydratedUserId !== null;
@@ -270,6 +276,7 @@ export function enqueueStudioMutation(op: StudioOutboxOp): void {
   const drv = activeDriver();
   if (!drv.isConfigured() || drv.isLocalMode()) return;
 
+  const startedAtEpoch = signOutEpoch;
   outboxChain = outboxChain
     .then(async () => {
       const session = await drv.getSession();
@@ -277,6 +284,9 @@ export function enqueueStudioMutation(op: StudioOutboxOp): void {
         updateStatus({ mode: 'local', pendingCount: 0 });
         return;
       }
+      // Late enqueue: the device is leaving, or the queue was dropped since this mutation was made.
+      // Never written, so nothing of a discarded queue comes back as an orphan.
+      if (accountWritesClosed() || startedAtEpoch !== signOutEpoch) return;
       const existing = await readStudioOutbox(session.userId);
       const nextQueue = coalesceStudioOutboxOp(existing, op);
       await writeStudioOutbox(session.userId, nextQueue);
@@ -300,183 +310,219 @@ function isAlreadyDeletedConstraintError(error: { code?: string; message?: strin
   return error.code === 'P0001' || Boolean(error.message && error.message.includes('record deleted'));
 }
 
-async function executeSingleOutboxOp(userId: string, op: StudioOutboxOp): Promise<boolean> {
+async function executeSingleOutboxOp(userId: string, op: StudioOutboxOp, signal: AbortSignal): Promise<boolean> {
   const sb = activeDriver().getClient();
   try {
     switch (op.kind) {
       case 'upsert_tx': {
         const { tx } = op;
-        const { error } = await sb.from('ledger_transactions').upsert(
-          {
-            user_id: userId,
-            id: tx.id,
-            kind: tx.kind,
-            amount_cny: tx.amountCny,
-            category_id: tx.categoryId,
-            account_id: tx.accountId,
-            to_account_id: tx.toAccountId ?? null,
-            note: tx.note,
-            local_day: tx.localDay,
-            owner: tx.owner ?? 'me',
-            ledger_id: tx.ledgerId ?? 'ledger-daily',
-            recurring_rule_id: tx.recurringRuleId ?? null,
-            created_at: tx.createdAt,
-            deleted_at: null,
-          },
-          { onConflict: 'user_id,id' },
+        const { error } = await withAbortSignal(
+          sb.from('ledger_transactions').upsert(
+            {
+              user_id: userId,
+              id: tx.id,
+              kind: tx.kind,
+              amount_cny: tx.amountCny,
+              category_id: tx.categoryId,
+              account_id: tx.accountId,
+              to_account_id: tx.toAccountId ?? null,
+              note: tx.note,
+              local_day: tx.localDay,
+              owner: tx.owner ?? 'me',
+              ledger_id: tx.ledgerId ?? 'ledger-daily',
+              recurring_rule_id: tx.recurringRuleId ?? null,
+              created_at: tx.createdAt,
+              deleted_at: null,
+            },
+            { onConflict: 'user_id,id' },
+          ),
+          signal,
         );
         return !error || isAlreadyDeletedConstraintError(error);
       }
       case 'delete_tx': {
-        const { error } = await sb
-          .from('ledger_transactions')
-          .update({ deleted_at: new Date().toISOString() })
-          .eq('user_id', userId)
-          .eq('id', op.id);
+        const { error } = await withAbortSignal(
+          sb
+            .from('ledger_transactions')
+            .update({ deleted_at: new Date().toISOString() })
+            .eq('user_id', userId)
+            .eq('id', op.id),
+          signal,
+        );
         return !error || isAlreadyDeletedConstraintError(error);
       }
       case 'upsert_settings': {
         const { settings } = op;
-        const { error } = await sb.from('ledger_settings').upsert(
-          {
-            user_id: userId,
-            monthly_budget_cny: Math.max(100, settings.monthlyBudgetCny || 6000),
-            currency_symbol: settings.currencySymbol || '¥',
-            ledger_books: settings.ledgerBooks as unknown as Json,
-            recurring_rules: settings.recurringRules as unknown as Json,
-            wealth_plan: settings.wealthPlan as unknown as Json,
-            couple_profile: settings.coupleProfile as unknown as Json,
-            quick_presets: settings.quickPresets as unknown as Json,
-            account_initial_balances: settings.accountInitialBalances as unknown as Json,
-            chat_messages: settings.chatMessages.slice(-60) as unknown as Json,
-            pledge_vault: settings.pledgeVault as unknown as Json,
-            sanctuary_stage: settings.sanctuaryStage as unknown as Json,
-            time_capsules: settings.timeCapsules as unknown as Json,
-          },
-          { onConflict: 'user_id' },
+        const { error } = await withAbortSignal(
+          sb.from('ledger_settings').upsert(
+            {
+              user_id: userId,
+              monthly_budget_cny: Math.max(100, settings.monthlyBudgetCny || 6000),
+              currency_symbol: settings.currencySymbol || '¥',
+              ledger_books: settings.ledgerBooks as unknown as Json,
+              recurring_rules: settings.recurringRules as unknown as Json,
+              wealth_plan: settings.wealthPlan as unknown as Json,
+              couple_profile: settings.coupleProfile as unknown as Json,
+              quick_presets: settings.quickPresets as unknown as Json,
+              account_initial_balances: settings.accountInitialBalances as unknown as Json,
+              chat_messages: settings.chatMessages.slice(-60) as unknown as Json,
+              pledge_vault: settings.pledgeVault as unknown as Json,
+              sanctuary_stage: settings.sanctuaryStage as unknown as Json,
+              time_capsules: settings.timeCapsules as unknown as Json,
+            },
+            { onConflict: 'user_id' },
+          ),
+          signal,
         );
         return !error;
       }
       case 'upsert_block': {
         const { block } = op;
-        const { error } = await sb.from('time_blocks').upsert(
-          {
-            user_id: userId,
-            id: block.id,
-            local_day: block.localDay,
-            start_minute: block.startMinute,
-            end_minute: block.endMinute,
-            duration_minutes: block.durationMinutes,
-            category: block.category,
-            title: block.title,
-            goal_id: block.goalId,
-            note: block.note,
-            recorded_at: block.recordedAt,
-            deleted_at: null,
-          },
-          { onConflict: 'user_id,id' },
+        const { error } = await withAbortSignal(
+          sb.from('time_blocks').upsert(
+            {
+              user_id: userId,
+              id: block.id,
+              local_day: block.localDay,
+              start_minute: block.startMinute,
+              end_minute: block.endMinute,
+              duration_minutes: block.durationMinutes,
+              category: block.category,
+              title: block.title,
+              goal_id: block.goalId,
+              note: block.note,
+              recorded_at: block.recordedAt,
+              deleted_at: null,
+            },
+            { onConflict: 'user_id,id' },
+          ),
+          signal,
         );
         return !error || isAlreadyDeletedConstraintError(error);
       }
       case 'delete_block': {
-        const { error } = await sb
-          .from('time_blocks')
-          .update({ deleted_at: new Date().toISOString() })
-          .eq('user_id', userId)
-          .eq('id', op.id);
+        const { error } = await withAbortSignal(
+          sb
+            .from('time_blocks')
+            .update({ deleted_at: new Date().toISOString() })
+            .eq('user_id', userId)
+            .eq('id', op.id),
+          signal,
+        );
         return !error || isAlreadyDeletedConstraintError(error);
       }
       case 'upsert_goal': {
         const { goal } = op;
-        const { error } = await sb.from('mastery_goals').upsert(
-          {
-            user_id: userId,
-            id: goal.id,
-            title: goal.title,
-            category: goal.category,
-            target_hours: goal.targetHours,
-            daily_target_minutes: goal.dailyTargetMinutes,
-            prior_hours: goal.priorHours,
-            created_at: goal.createdAt,
-            deleted_at: null,
-          },
-          { onConflict: 'user_id,id' },
+        const { error } = await withAbortSignal(
+          sb.from('mastery_goals').upsert(
+            {
+              user_id: userId,
+              id: goal.id,
+              title: goal.title,
+              category: goal.category,
+              target_hours: goal.targetHours,
+              daily_target_minutes: goal.dailyTargetMinutes,
+              prior_hours: goal.priorHours,
+              created_at: goal.createdAt,
+              deleted_at: null,
+            },
+            { onConflict: 'user_id,id' },
+          ),
+          signal,
         );
         return !error || isAlreadyDeletedConstraintError(error);
       }
       case 'delete_goal': {
-        const { error } = await sb
-          .from('mastery_goals')
-          .update({ deleted_at: new Date().toISOString() })
-          .eq('user_id', userId)
-          .eq('id', op.id);
+        const { error } = await withAbortSignal(
+          sb
+            .from('mastery_goals')
+            .update({ deleted_at: new Date().toISOString() })
+            .eq('user_id', userId)
+            .eq('id', op.id),
+          signal,
+        );
         return !error || isAlreadyDeletedConstraintError(error);
       }
       case 'upsert_milestone': {
         const { milestone } = op;
-        const { error } = await sb.from('life_milestones').upsert(
-          {
-            user_id: userId,
-            id: milestone.id,
-            title: milestone.title,
-            target_date: milestone.targetDate,
-            category: milestone.category,
-            recurring_annual: milestone.recurringAnnual,
-            prep_note: milestone.prepNote,
-            created_at: milestone.createdAt,
-            deleted_at: null,
-          },
-          { onConflict: 'user_id,id' },
+        const { error } = await withAbortSignal(
+          sb.from('life_milestones').upsert(
+            {
+              user_id: userId,
+              id: milestone.id,
+              title: milestone.title,
+              target_date: milestone.targetDate,
+              category: milestone.category,
+              recurring_annual: milestone.recurringAnnual,
+              prep_note: milestone.prepNote,
+              created_at: milestone.createdAt,
+              deleted_at: null,
+            },
+            { onConflict: 'user_id,id' },
+          ),
+          signal,
         );
         return !error || isAlreadyDeletedConstraintError(error);
       }
       case 'delete_milestone': {
-        const { error } = await sb
-          .from('life_milestones')
-          .update({ deleted_at: new Date().toISOString() })
-          .eq('user_id', userId)
-          .eq('id', op.id);
+        const { error } = await withAbortSignal(
+          sb
+            .from('life_milestones')
+            .update({ deleted_at: new Date().toISOString() })
+            .eq('user_id', userId)
+            .eq('id', op.id),
+          signal,
+        );
         return !error || isAlreadyDeletedConstraintError(error);
       }
       case 'upsert_okr': {
         const { objective } = op;
-        const { error } = await sb.from('okr_objectives').upsert(
-          {
-            user_id: userId,
-            id: objective.id,
-            period: objective.period,
-            title: objective.title,
-            category: objective.category,
-            confidence: objective.confidence,
-            key_results: objective.keyResults as unknown as Json,
-            created_at: objective.createdAt,
-            deleted_at: null,
-          },
-          { onConflict: 'user_id,id' },
+        const { error } = await withAbortSignal(
+          sb.from('okr_objectives').upsert(
+            {
+              user_id: userId,
+              id: objective.id,
+              period: objective.period,
+              title: objective.title,
+              category: objective.category,
+              confidence: objective.confidence,
+              key_results: objective.keyResults as unknown as Json,
+              created_at: objective.createdAt,
+              deleted_at: null,
+            },
+            { onConflict: 'user_id,id' },
+          ),
+          signal,
         );
         return !error || isAlreadyDeletedConstraintError(error);
       }
       case 'delete_okr': {
-        const { error } = await sb
-          .from('okr_objectives')
-          .update({ deleted_at: new Date().toISOString() })
-          .eq('user_id', userId)
-          .eq('id', op.id);
+        const { error } = await withAbortSignal(
+          sb
+            .from('okr_objectives')
+            .update({ deleted_at: new Date().toISOString() })
+            .eq('user_id', userId)
+            .eq('id', op.id),
+          signal,
+        );
         return !error || isAlreadyDeletedConstraintError(error);
       }
       case 'upsert_habit': {
         const { habit } = op;
-        const { error } = await sb.from('habit_checkins').upsert(
-          {
-            user_id: userId,
-            id: habit.id,
-            title: habit.title,
-            category: habit.category,
-            weekly_target_days: habit.weeklyTargetDays,
-            completed_days: habit.completedDays,
-            deleted_at: null,
-          },
-          { onConflict: 'user_id,id' },
+        const { error } = await withAbortSignal(
+          sb.from('habit_checkins').upsert(
+            {
+              user_id: userId,
+              id: habit.id,
+              title: habit.title,
+              category: habit.category,
+              weekly_target_days: habit.weeklyTargetDays,
+              completed_days: habit.completedDays,
+              deleted_at: null,
+            },
+            { onConflict: 'user_id,id' },
+          ),
+          signal,
         );
         return !error || isAlreadyDeletedConstraintError(error);
       }
@@ -486,19 +532,30 @@ async function executeSingleOutboxOp(userId: string, op: StudioOutboxOp): Promis
   }
 }
 
-async function flushStudioOutboxInternal(userId: string): Promise<StudioOutboxOp[]> {
+async function flushStudioOutboxInternal(userId: string, signal?: AbortSignal): Promise<StudioOutboxOp[]> {
+  const epoch = signOutEpoch;
   const queue = await readStudioOutbox(userId);
+  if (epoch !== signOutEpoch) return [];
   if (queue.length === 0) {
     updateStatus({ mode: 'synced', pendingCount: 0, lastSyncedAt: new Date().toISOString() });
     return [];
   }
+  const stop = anySignal(signal, accountWriteSignal());
   const remaining: StudioOutboxOp[] = [];
-  for (const op of queue) {
-    const ok = await executeSingleOutboxOp(userId, op);
+  for (const [index, op] of queue.entries()) {
+    // Aborted (sign-out timed out or the person is leaving) or the queue was dropped: send nothing more.
+    // The ops not sent stay queued, unless the queue was dropped (then nothing is written back below).
+    if (stop.aborted || epoch !== signOutEpoch) {
+      remaining.push(...queue.slice(index));
+      break;
+    }
+    const ok = await executeSingleOutboxOp(userId, op, stop);
     if (!ok) {
       remaining.push(op);
     }
   }
+  // The person signed out (and chose to drop the queue) while this push was in flight.
+  if (epoch !== signOutEpoch) return remaining;
   await writeStudioOutbox(userId, remaining);
   updateStatus({
     mode: remaining.length === 0 ? 'synced' : 'offline-queued',
@@ -508,10 +565,10 @@ async function flushStudioOutboxInternal(userId: string): Promise<StudioOutboxOp
   return remaining;
 }
 
-export async function flushStudioOutbox(userId: string): Promise<StudioOutboxOp[]> {
+export async function flushStudioOutbox(userId: string, signal?: AbortSignal): Promise<StudioOutboxOp[]> {
   let result: StudioOutboxOp[] = [];
   outboxChain = outboxChain.then(async () => {
-    result = await flushStudioOutboxInternal(userId);
+    result = await flushStudioOutboxInternal(userId, signal);
   });
   await outboxChain;
   return result;
@@ -529,6 +586,7 @@ export async function syncStudioWithCloud(): Promise<void> {
   }
   if (syncInFlight) return syncInFlight;
 
+  const epoch = signOutEpoch;
   syncInFlight = (async () => {
     try {
       const session = await drv.getSession();
@@ -563,6 +621,9 @@ export async function syncStudioWithCloud(): Promise<void> {
         liveRows(sb.from('okr_objectives').select('*')),
         liveRows(sb.from('habit_checkins').select('*')),
       ]);
+
+      // Signed out while fetching: never apply this account's rows to the now signed-out device.
+      if (epoch !== signOutEpoch) return;
 
       // Guard against mocked non-array responses in unrelated E2E tests
       if (
@@ -872,6 +933,7 @@ export async function syncStudioWithCloud(): Promise<void> {
  * same device cannot view the previous person's ledger, time blocks, or OKRs.
  */
 export async function clearStudioOnSignOut(userId?: string | null): Promise<void> {
+  signOutEpoch += 1;
   hydratedUserId = null;
   resetAllLocalStudioStores();
   await writeStoredOwner(null);
@@ -897,4 +959,60 @@ export async function clearStudioOnSignOut(userId?: string | null): Promise<void
   } catch {
     // Ignore storage clear errors during sign-out
   }
+}
+
+/** Resolves once no outbox push queued so far is still running. */
+export async function settleStudioOutbox(): Promise<void> {
+  await outboxChain.catch(() => undefined);
+}
+
+/**
+ * 「仍然退出」: drops the outbox (one user's, or every one on the device with `null`) before sign-out.
+ * Bumping the epoch makes any push that is still unwinding stop and never write the queue back.
+ */
+export async function discardStudioOutbox(userId: string | null): Promise<void> {
+  signOutEpoch += 1;
+  const keys = userId ? [outboxKey(userId)] : await storedOutboxKeys();
+  try {
+    if (typeof localStorage !== 'undefined') for (const k of keys) localStorage.removeItem(k);
+    const store = await localStore();
+    await Promise.all(keys.map((k) => store.removeItem(k)));
+  } catch {
+    // Ignore storage errors; the full sign-out clear runs again afterwards.
+  }
+  updateStatus({ pendingCount: 0 });
+}
+
+async function storedOutboxKeys(): Promise<string[]> {
+  const keys = new Set<string>();
+  try {
+    if (typeof localStorage !== 'undefined') {
+      for (let idx = 0; idx < localStorage.length; idx += 1) {
+        const k = localStorage.key(idx);
+        if (k && k.startsWith(OUTBOX_PREFIX)) keys.add(k);
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  try {
+    const store = await localStore();
+    for (const k of await store.getAllKeys()) {
+      if (k.startsWith(OUTBOX_PREFIX)) keys.add(k);
+    }
+  } catch {
+    // Ignore
+  }
+  return [...keys];
+}
+
+/**
+ * Unsynced Studio ops that sign-out would drop. With a user id, that user's queue; with `null`
+ * (no live session), every queue on this device, because that sign-out clears them all.
+ */
+export async function countStudioOutboxOps(userId: string | null): Promise<number> {
+  if (userId) return (await readStudioOutbox(userId)).length;
+  const keys = await storedOutboxKeys();
+  const counts = await Promise.all(keys.map(async (k) => (await readStudioOutbox(k.slice(OUTBOX_PREFIX.length))).length));
+  return counts.reduce((sum, value) => sum + value, 0);
 }

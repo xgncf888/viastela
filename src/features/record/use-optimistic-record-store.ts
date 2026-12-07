@@ -7,7 +7,8 @@ import { RECORD_DELETED, weightSaveOutcome } from '@/core/weight-write';
 import { isLocalModeSelected, isSignedOutError, noteSessionExpired, requireRemoteUserId } from '@/data/auth';
 import { withLoadTimeout } from '@/data/load-timeout';
 import { getDaySwitch } from '@/data/profile';
-import { readRecordOutbox, type OutboxSnapshot } from '@/data/record-outbox';
+import { readRecordOutbox, recordOutboxEpoch, type OutboxSnapshot } from '@/data/record-outbox';
+import { trackUiSave } from '@/data/ui-saves';
 import {
   cancelDeferredDeletes,
   installDeferredDeleteLifecycle,
@@ -31,10 +32,10 @@ type UseOptimisticRecordStoreOptions<T extends IdentifiableRecord, TExtra> = {
   userId: string | null;
   initialExtra: TExtra;
   selectOutboxItems: (outbox: OutboxSnapshot) => T[];
-  saveOutboxItem: (userId: string, item: T) => Promise<void>;
+  saveOutboxItem: (userId: string, item: T, startedAtEpoch?: number) => Promise<void>;
   removeOutboxItem: (userId: string, id: string) => Promise<void>;
   loadServerData: (daySwitch: string) => Promise<{ rows: T[]; extra: TExtra }>;
-  upsertServerItem: (item: T) => Promise<void>;
+  upsertServerItem: (item: T, signal?: AbortSignal) => Promise<void>;
   softDeleteServerItem: (id: string) => Promise<void>;
   onSaveSuccess?: (item: T, daySwitch: string) => void;
 };
@@ -222,7 +223,9 @@ export function useOptimisticRecordStore<T extends IdentifiableRecord, TExtra>(
       const currentUserId = userId ?? '';
       const boundOwner = userId ?? lastValidUserId.current;
       if (boundOwner && !ownerById.current.has(id)) ownerById.current.set(id, boundOwner);
-      void (async () => {
+      // Tracked: 退出登录 waits for it, and counts it in N while it is still on the wire.
+      const startedAtEpoch = recordOutboxEpoch();
+      void trackUiSave(async (signal) => {
         try {
           let liveUserId: string;
           try {
@@ -236,8 +239,8 @@ export function useOptimisticRecordStore<T extends IdentifiableRecord, TExtra>(
             dropUnowned();
             return;
           }
-          await upsertServerItem(item);
-          if (currentUserId) void removeOutboxItem(currentUserId, id);
+          await upsertServerItem(item, signal);
+          if (currentUserId) await removeOutboxItem(currentUserId, id);
           if (!alive.current.has(id)) return;
           confirmedTicket.current.set(id, loadTicket.current);
           setSaveState((current) =>
@@ -248,7 +251,7 @@ export function useOptimisticRecordStore<T extends IdentifiableRecord, TExtra>(
           confirmedTicket.current.delete(id);
           if (!alive.current.has(id)) return;
           if (weightSaveOutcome(error) === RECORD_DELETED) {
-            if (currentUserId) void removeOutboxItem(currentUserId, id);
+            if (currentUserId) await removeOutboxItem(currentUserId, id);
             alive.current.delete(id);
             setSaveState((current) => ({
               saved: current.saved.filter((row) => row.id !== id),
@@ -267,9 +270,12 @@ export function useOptimisticRecordStore<T extends IdentifiableRecord, TExtra>(
             noteSessionExpired();
             return;
           }
-          if (currentUserId) void saveOutboxItem(currentUserId, item);
+          // Queue it before this save counts as finished, so it moves from 「保存中」 to the outbox count
+          // with no gap. A late enqueue (the device is leaving, or the outbox was cleared) is dropped.
+          const queued = currentUserId ? saveOutboxItem(currentUserId, item, startedAtEpoch) : undefined;
           setFailedIds((current) => new Set(current).add(id));
           showToast({ text: '保存失败，请重试', tone: 'error' });
+          await queued;
         } finally {
           inFlight.current.delete(id);
           setSavingIds((current) => {
@@ -279,7 +285,7 @@ export function useOptimisticRecordStore<T extends IdentifiableRecord, TExtra>(
             return next;
           });
         }
-      })();
+      });
       return 'saved';
     },
     [daySwitch, onSaveSuccess, removeOutboxItem, saveOutboxItem, upsertServerItem, userId],

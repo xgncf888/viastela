@@ -5,12 +5,16 @@ import {
   readBookkeepingState,
   removeLedgerTransaction,
 } from './bookkeeping';
+import { leaveDeviceSession } from './auth';
 import type { getSupabase } from './client';
 import { readPledgeVault, recordPledgeReward } from './life-gamification';
 import { addOkrObjective, readOkrObjectives } from './life-milestones-okr';
 import { createMemoryLocalStore, setLocalStoreForTests } from './local-store';
 import {
   clearStudioOnSignOut,
+  countStudioOutboxOps,
+  discardStudioOutbox,
+  flushStudioOutbox,
   getStudioSyncStatus,
   readStudioOutbox,
   setStudioSyncDriverForTests,
@@ -33,35 +37,78 @@ const cloudTables: RowMap = {
 };
 
 let networkOffline = false;
+/** When set, every upsert waits on it, to hold a push in flight. */
+let upsertGate: Promise<void> | null = null;
 let activeSession: { userId: string; email: string } | null = {
   userId: 'user-alpha',
   email: 'alpha@example.com',
 };
 
+/** Every write request that actually left the client (a fetch with an already-aborted signal never does). */
+const sentWrites: { table: string; at: number }[] = [];
+let writeClock = 0;
+
+const ABORTED = { error: { code: '', message: 'AbortError: signal is aborted without reason' } };
+
+function abortedPromise(signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    if (!signal) return;
+    if (signal.aborted) resolve();
+    else signal.addEventListener('abort', () => resolve(), { once: true });
+  });
+}
+
 function createMockTableApi(table: string) {
   return {
-    upsert: async (payload: Record<string, unknown>) => {
-      if (networkOffline) {
-        return { error: { code: 'NETWORK_OFFLINE', message: 'Network offline' } };
-      }
-      const list = cloudTables[table] ?? [];
-      const matchKey = table === 'ledger_settings' ? 'user_id' : 'id';
-      const idx = list.findIndex(
-        (r) => r.user_id === payload.user_id && r[matchKey] === payload[matchKey],
-      );
-      if (idx >= 0) list[idx] = { ...list[idx], ...payload };
-      else list.push({ ...payload });
-      cloudTables[table] = list;
-      return { error: null };
+    // Like postgrest-js: a thenable builder; `.abortSignal()` cancels it client-side. An aborted request
+    // resolves with an AbortError and is never applied (it had not reached the server).
+    upsert: (payload: Record<string, unknown>) => {
+      let signal: AbortSignal | undefined;
+      const run = async () => {
+        if (signal?.aborted) return ABORTED;
+        writeClock += 1;
+        sentWrites.push({ table, at: writeClock });
+        if (upsertGate) await Promise.race([upsertGate, abortedPromise(signal)]);
+        if (signal?.aborted) return ABORTED;
+        if (networkOffline) {
+          return { error: { code: 'NETWORK_OFFLINE', message: 'Network offline' } };
+        }
+        const list = cloudTables[table] ?? [];
+        const matchKey = table === 'ledger_settings' ? 'user_id' : 'id';
+        const idx = list.findIndex(
+          (r) => r.user_id === payload.user_id && r[matchKey] === payload[matchKey],
+        );
+        if (idx >= 0) list[idx] = { ...list[idx], ...payload };
+        else list.push({ ...payload });
+        cloudTables[table] = list;
+        return { error: null };
+      };
+      const builder = {
+        abortSignal: (value: AbortSignal) => {
+          signal = value;
+          return builder;
+        },
+        then: (resolve: (res: { error: unknown }) => unknown, reject?: (reason: unknown) => unknown) =>
+          run().then(resolve, reject),
+      };
+      return builder;
     },
     update: (patch: Record<string, unknown>) => {
       const filters: Record<string, unknown> = {};
+      let signal: AbortSignal | undefined;
       const builder = {
         eq: (col: string, val: unknown) => {
           filters[col] = val;
           return builder;
         },
+        abortSignal: (value: AbortSignal) => {
+          signal = value;
+          return builder;
+        },
         then: (resolve: (res: { error: unknown }) => unknown) => {
+          if (signal?.aborted) return Promise.resolve(resolve(ABORTED));
+          writeClock += 1;
+          sentWrites.push({ table, at: writeClock });
           if (networkOffline) {
             return Promise.resolve(
               resolve({ error: { code: 'NETWORK_OFFLINE', message: 'Network offline' } }),
@@ -137,6 +184,8 @@ describe('studio-sync bidirectional cloud sync & offline outbox', () => {
     setLocalStoreForTests(createMemoryLocalStore());
 
     networkOffline = false;
+    upsertGate = null;
+    sentWrites.length = 0;
     activeSession = { userId: 'user-alpha', email: 'alpha@example.com' };
     for (const key of Object.keys(cloudTables)) {
       cloudTables[key] = [];
@@ -247,5 +296,143 @@ describe('studio-sync bidirectional cloud sync & offline outbox', () => {
     activeSession = { userId: 'user-beta', email: 'beta@example.com' };
     await syncStudioWithCloud();
     expect(readBookkeepingState().transactions.some((tx) => tx.note === '工作午餐')).toBe(false);
+  });
+
+  test('sign-out pushes the Studio outbox first and refuses to wipe it while the push fails', async () => {
+    networkOffline = true;
+    addLedgerTransaction({
+      kind: 'expense',
+      amountCny: 18,
+      categoryId: 'coffee',
+      accountId: 'wechat',
+      note: '测试拿铁',
+      localDay: '2026-12-06',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await waitForPendingStudioSync();
+    const queued = (await readStudioOutbox('user-alpha')).length;
+    expect(queued).toBeGreaterThan(0);
+
+    const signOutCalls: number[] = [];
+    const authSignOut = async () => {
+      signOutCalls.push(cloudTables.ledger_transactions.length);
+    };
+
+    // 503: blocked, nothing cleared, the same count the dialog shows.
+    await expect(leaveDeviceSession('user-alpha', authSignOut)).resolves.toEqual({
+      status: 'blocked',
+      pending: queued,
+    });
+    expect(signOutCalls).toEqual([]);
+    expect(await readStudioOutbox('user-alpha')).toHaveLength(queued);
+    expect(readBookkeepingState().transactions.some((tx) => tx.note === '测试拿铁')).toBe(true);
+
+    // Another account on this device sees an empty queue: the outbox stays keyed by user id.
+    await expect(countStudioOutboxOps('user-beta')).resolves.toBe(0);
+    await expect(countStudioOutboxOps(null)).resolves.toBe(queued);
+
+    // Network back: the push lands before auth.signOut runs, then the device is cleared.
+    networkOffline = false;
+    await expect(leaveDeviceSession('user-alpha', authSignOut)).resolves.toEqual({ status: 'signed-out' });
+    expect(signOutCalls).toEqual([1]);
+    expect(cloudTables.ledger_transactions[0]?.note).toBe('测试拿铁');
+    expect(await readStudioOutbox('user-alpha')).toEqual([]);
+    expect(readBookkeepingState().transactions.some((tx) => tx.note === '测试拿铁')).toBe(false);
+  });
+
+  test('「仍然退出」 drops the queue, and a push still in flight cannot write it back', async () => {
+    networkOffline = true;
+    addLedgerTransaction({
+      kind: 'expense',
+      amountCny: 9,
+      categoryId: 'coffee',
+      accountId: 'wechat',
+      note: '丢弃测试',
+      localDay: '2026-12-06',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await waitForPendingStudioSync();
+    expect((await readStudioOutbox('user-alpha')).length).toBeGreaterThan(0);
+
+    let release: () => void = () => {};
+    upsertGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const inFlight = flushStudioOutbox('user-alpha');
+
+    await expect(leaveDeviceSession('user-alpha', async () => {}, { discardPending: true })).resolves.toEqual({
+      status: 'signed-out',
+    });
+    expect(await readStudioOutbox('user-alpha')).toEqual([]);
+
+    const sentBeforeRelease = sentWrites.length;
+    release();
+    upsertGate = null;
+    await inFlight;
+    expect(await readStudioOutbox('user-alpha')).toEqual([]);
+    expect(readBookkeepingState().transactions.some((tx) => tx.note === '丢弃测试')).toBe(false);
+    // The held request was aborted before sign-out: it never lands, and nothing more is sent after release.
+    expect(sentWrites.length).toBe(sentBeforeRelease);
+    expect(cloudTables.ledger_transactions.some((row) => row.note === '丢弃测试')).toBe(false);
+
+    activeSession = { userId: 'user-beta', email: 'beta@example.com' };
+    await syncStudioWithCloud();
+    expect(readBookkeepingState().transactions.some((tx) => tx.note === '丢弃测试')).toBe(false);
+  });
+
+  async function queueOffline(notes: string[]): Promise<number> {
+    networkOffline = true;
+    for (const note of notes) {
+      addLedgerTransaction({
+        kind: 'expense',
+        amountCny: 9,
+        categoryId: 'coffee',
+        accountId: 'wechat',
+        note,
+        localDay: '2026-12-06',
+      });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await waitForPendingStudioSync();
+    networkOffline = false;
+    sentWrites.length = 0;
+    return (await readStudioOutbox('user-alpha')).length;
+  }
+
+  test('an aborted push cancels the request in flight and sends no further op; unsent ops stay queued', async () => {
+    const queued = await queueOffline(['中止一', '中止二', '中止三']);
+    expect(queued).toBeGreaterThanOrEqual(3);
+    let release: () => void = () => {};
+    upsertGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const controller = new AbortController();
+    const pushing = flushStudioOutbox('user-alpha', controller.signal);
+    while (sentWrites.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+    controller.abort();
+    release();
+    upsertGate = null;
+    await pushing;
+    expect(sentWrites).toHaveLength(1);
+    expect(cloudTables.ledger_transactions).toEqual([]);
+    expect(await readStudioOutbox('user-alpha')).toHaveLength(queued);
+  });
+
+  test('dropping the queue mid-push (epoch) stops before the next op and never writes the queue back', async () => {
+    const queued = await queueOffline(['纪元一', '纪元二']);
+    expect(queued).toBeGreaterThanOrEqual(2);
+    let release: () => void = () => {};
+    upsertGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pushing = flushStudioOutbox('user-alpha');
+    while (sentWrites.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+    await discardStudioOutbox('user-alpha');
+    release();
+    upsertGate = null;
+    await pushing;
+    // Only the request already on the wire went out (the server got it before the drop: counts as synced).
+    expect(sentWrites).toHaveLength(1);
+    expect(await readStudioOutbox('user-alpha')).toEqual([]);
   });
 });
