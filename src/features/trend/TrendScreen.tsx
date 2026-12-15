@@ -81,15 +81,19 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
   return (
     <Screen>
       <Content width="wide" inset={inset}>
-        {review?.top}
         {review ? (
-          <review.Header
-            failed={refreshError}
-            refreshing={refreshing}
-            description={reviewEmpty ? null : TREND_DESCRIPTION}
+          <review.Top
+            {...review.nav}
+            failed={ready && refreshError}
+            refreshing={ready && refreshing}
             timeZone={timeZone}
             onRetry={() => void reload()}
           />
+        ) : null}
+        {review ? (
+          reviewEmpty ? null : (
+            <Text variant="muted">{TREND_DESCRIPTION}</Text>
+          )
         ) : (
           <ScreenHeader
             kicker="趋势"

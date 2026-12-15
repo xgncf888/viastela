@@ -224,9 +224,14 @@ export function TimelineScreen({ review }: { review?: ReviewSlot } = {}) {
           if (cursor && !loadingMore) void loadMore();
         }}
       >
-        {review?.top}
         {review ? (
-          <review.Header failed={ready && refreshError} refreshing={ready && refreshing} timeZone={timeZone} onRetry={retryRefresh} />
+          <review.Top
+            {...review.nav}
+            failed={ready && refreshError}
+            refreshing={ready && refreshing}
+            timeZone={timeZone}
+            onRetry={retryRefresh}
+          />
         ) : (
           <ScreenHeader
             kicker="记录"
