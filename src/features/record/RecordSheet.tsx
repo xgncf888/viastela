@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, View } from 'react-native';
 
 import { createId } from '@/core/id';
-import { computeLocalDay, currentTimeZone, sheetAccountingHint } from '@/core/local-day';
+import { computeLocalDay, currentTimeZone } from '@/core/local-day';
+import { sheetAccountingHint } from '@/core/local-day-copy';
 import {
   buildOneTapWeightPresets,
   ONE_TAP_FOCUS_PRESETS,
@@ -47,8 +48,9 @@ import { showToast } from '@/ui/toast';
 import { CockpitPillButton, TagChip } from '@/ui/WorkbenchPills';
 
 import { closeRecordSheet, getRecordSheetSnapshot, subscribeRecordSheet } from './record-sheet-store';
+import { lazyStudio } from '@/features/shell/lazy-studio';
 
-const LazyRecordStudioTabs = lazy(() => import('./RecordStudioTabs'));
+const LazyRecordStudioTabs = lazyStudio((mod) => mod.RecordStudioTabs, { silent: true });
 
 const TYPES = [
   { id: 'weight', label: '体重' },

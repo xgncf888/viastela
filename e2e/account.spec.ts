@@ -101,7 +101,7 @@ test('account deletion requires 删除, then shows the deleted page', async ({ p
     const label = node.querySelector('div') ?? node;
     return getComputedStyle(label).color;
   });
-  expect(deleteColor).toBe('rgb(154, 70, 62)');
+  expect(deleteColor).toBe('rgb(181, 51, 51)');
   await page.getByRole('button', { name: '删除账号' }).click();
   await expect(page.getByRole('heading', { name: '删除账号' })).toBeVisible();
   await expect(page.getByText('将删除你的体重记录。')).toBeVisible();
@@ -118,7 +118,7 @@ test('account deletion requires 删除, then shows the deleted page', async ({ p
   await expect(submit).toBeDisabled();
   await confirm.fill('删除');
   await expect(submit).toBeEnabled();
-  await expect(submit).toHaveCSS('background-color', 'rgb(154, 70, 62)');
+  await expect(submit).toHaveCSS('background-color', 'rgb(181, 51, 51)');
   await submit.click();
 
   await expect(page.getByRole('heading', { name: '正在删除账号' })).toBeVisible();

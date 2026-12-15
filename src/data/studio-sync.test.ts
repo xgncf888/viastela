@@ -21,7 +21,8 @@ import {
   syncStudioWithCloud,
   waitForPendingStudioSync,
 } from './studio-sync';
-import { ensureStudioSyncRegistered } from './studio-sync-registry';
+import { ensureStudioSignOutHookRegistered, setStudioSignOutLoaderForTests } from './studio-sign-out-hook';
+import { ensureStudioSyncRegistered, studioSignOut } from './studio-sync-registry';
 import { addTimeBlock, readTimeBlocks } from './time-block-tracker';
 
 type RowMap = Record<string, Record<string, unknown>[]>;
@@ -192,6 +193,9 @@ describe('studio-sync bidirectional cloud sync & offline outbox', () => {
     }
 
     ensureStudioSyncRegistered();
+    // Sign-out reaches Studio through the first-screen hook; here the "chunk" is already in.
+    setStudioSignOutLoaderForTests(async () => studioSignOut);
+    ensureStudioSignOutHookRegistered();
     setStudioSyncDriverForTests({
       isConfigured: () => true,
       isLocalMode: () => false,

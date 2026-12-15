@@ -1,10 +1,10 @@
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 
+import { lazyStudio } from '@/features/shell/lazy-studio';
+import { StudioPageFrame } from '@/features/shell/StudioPageFrame';
 import { Screen } from '@/ui/Screen';
 
-const LazyBrowserScreen = lazy(() =>
-  import('@/features/browser/BrowserScreen').then((mod) => ({ default: mod.BrowserScreen })),
-);
+const LazyBrowserScreen = lazyStudio((mod) => mod.BrowserScreen, { frame: StudioPageFrame });
 
 export default function BrowserRoute() {
   return (

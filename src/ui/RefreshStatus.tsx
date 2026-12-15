@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { AccessibilityInfo, Platform, Pressable, StyleSheet, View } from 'react-native';
 
+import { tr } from '@/core/i18n';
 import { formatQuoteClock } from '@/core/quote-label';
 
 import { Text } from './Text';
@@ -17,10 +18,14 @@ export function cachedQuoteClock(asOf: string | null | undefined, timeZone: stri
   return formatQuoteClock(asOf, timeZone);
 }
 
+const failedText = () => tr(REFRESH_FAILED_TEXT, 'Update failed');
+const retryLabel = () => tr(REFRESH_RETRY_LABEL, 'Retry');
+const cachedPrefix = () => tr(REFRESH_CACHED_PREFIX, 'Prices updated');
+
 export function refreshFailedText(cachedAt: string | null | undefined, timeZone: string): string {
   const clock = cachedQuoteClock(cachedAt, timeZone);
-  if (clock) return `${REFRESH_FAILED_TEXT} · ${REFRESH_CACHED_PREFIX} ${clock} · ${REFRESH_RETRY_LABEL}`;
-  return `${REFRESH_FAILED_TEXT} · ${REFRESH_RETRY_LABEL}`;
+  if (clock) return `${failedText()} · ${cachedPrefix()} ${clock} · ${retryLabel()}`;
+  return `${failedText()} · ${retryLabel()}`;
 }
 
 /**
@@ -44,19 +49,19 @@ export function RefreshStatus({
 }) {
   useEffect(() => {
     if (status !== 'failed' || Platform.OS !== 'ios') return undefined;
-    AccessibilityInfo.announceForAccessibility(`${REFRESH_FAILED_TEXT}`);
+    AccessibilityInfo.announceForAccessibility(failedText());
     return undefined;
   }, [status]);
 
   const clock = cachedQuoteClock(cachedAt, timeZone);
-  const lead = clock ? `${REFRESH_FAILED_TEXT} · ${REFRESH_CACHED_PREFIX} ${clock} · ` : `${REFRESH_FAILED_TEXT} · `;
+  const lead = clock ? `${failedText()} · ${cachedPrefix()} ${clock} · ` : `${failedText()} · `;
   return (
     <View style={styles.slot}>
       {status === 'idle' ? (
         idle
       ) : status === 'refreshing' ? (
         <Text variant="muted" numberOfLines={1} accessibilityLiveRegion="none" style={styles.slotText}>
-          {REFRESHING_TEXT}
+          {tr(REFRESHING_TEXT, 'Updating…')}
         </Text>
       ) : (
         <View
@@ -69,12 +74,12 @@ export function RefreshStatus({
           </Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={REFRESH_RETRY_LABEL}
+            accessibilityLabel={retryLabel()}
             onPress={onRetry}
             style={styles.retry}
           >
             <Text variant="muted" tone="accent" style={styles.slotText}>
-              {REFRESH_RETRY_LABEL}
+              {retryLabel()}
             </Text>
           </Pressable>
         </View>

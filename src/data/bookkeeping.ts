@@ -41,8 +41,9 @@ import {
   isApplyingRemoteStudioPatch,
   isStudioCloudHydrated,
 } from './studio-sync';
+import { STUDIO_STORE_KEYS } from './studio-storage-keys';
 
-const BOOKKEEPING_STORAGE_KEY = 'viastela.bookkeeping.v1';
+const BOOKKEEPING_STORAGE_KEY = STUDIO_STORE_KEYS.bookkeeping;
 
 const bookkeepingBus = createPersistedStoreBus();
 

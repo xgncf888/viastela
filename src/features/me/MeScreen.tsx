@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { Suspense, useState } from 'react';
 import { Platform, Share } from 'react-native';
 import { router } from 'expo-router';
 
@@ -8,6 +8,7 @@ import { useAuth } from '@/features/auth/AuthProvider';
 import { AvatarPicker } from '@/features/me/AvatarPicker';
 import { homeScreenInstallHint } from '@/features/me/home-screen-hint';
 import { RemindersCard } from '@/features/me/RemindersCard';
+import { StudioEntry } from '@/features/me/StudioEntry';
 import { unsyncedSignOutCopy, useGuardedSignOut } from '@/features/me/use-guarded-sign-out';
 import { useShellInset } from '@/features/shell/AppShell';
 import { useOptionalStudy } from '@/features/study/StudyProvider';
@@ -24,8 +25,9 @@ import { Text } from '@/ui/Text';
 import { TextField } from '@/ui/TextField';
 import { showToast } from '@/ui/toast';
 import { StudioLoadingFallback, StudioSectionToggle } from '@/ui/WorkbenchPills';
+import { lazyStudio } from '@/features/shell/lazy-studio';
 
-const LazyMeStudioPanel = lazy(() => import('./MeStudioPanel'));
+const LazyMeStudioPanel = lazyStudio((mod) => mod.MeStudioPanel, { silent: true });
 
 function installHint(): string | null {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
@@ -83,7 +85,7 @@ export function MeScreen() {
 
   async function onExportLocalBackup() {
     const [{ exportPersonalBackupPayload }, { backupFilename }] = await Promise.all([
-      import('./MeStudioPanel'),
+      import('@/features/studio'),
       import('@/core/data-export'),
     ]);
     const { localDay, json } = exportPersonalBackupPayload({
@@ -130,6 +132,7 @@ export function MeScreen() {
       <Content width="wide" inset={inset}>
         <AvatarPicker />
         <ScreenHeader kicker="我的" title={brand.displayName} />
+        <StudioEntry />
         <Card>
           <Stack gap="md">
             <Text variant="heading">账户与记账偏好</Text>

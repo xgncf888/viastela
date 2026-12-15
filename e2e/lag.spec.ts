@@ -84,7 +84,7 @@ async function timePress(page: Page, locator: Locator, target: string): Promise<
         const visible =
           now.includes('opacity=0.86') ||
           now.includes('rgba(38, 36, 31, 0.06)') ||
-          now.includes('rgb(241, 239, 232)');
+          now.includes('rgb(245, 244, 237)');
         if (state.hit == null && visible && now !== state.before) state.hit = elapsed;
         state.pressed = now;
         if (elapsed < 90) requestAnimationFrame(loop);
@@ -354,7 +354,7 @@ test('press, save, and tab switch timings', async ({ page }) => {
     expect(byTarget[name]?.pressed, name).toContain('rgba(38, 36, 31, 0.06)');
   }
   for (const name of ['secondary', 'ghost']) {
-    expect(byTarget[name]?.pressed, name).toMatch(/rgba?\(241, 239, 232/);
+    expect(byTarget[name]?.pressed, name).toMatch(/rgba?\(245, 244, 237/);
     expect(byTarget[name]?.pressed, name).not.toContain('matrix(1, 0, 0, 1, 0, 1)');
   }
   expect(save.responsesCompleted.filter((item) => item.method === 'GET')).toEqual([]);

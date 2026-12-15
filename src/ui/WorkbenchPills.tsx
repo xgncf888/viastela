@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { tr } from '@/core/i18n';
+
 import { Card } from './Card';
 import { Text } from './Text';
 import { theme } from './theme';
@@ -166,7 +168,7 @@ export function StudioSectionToggle({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={expanded ? `收起 ${title}` : `展开 ${title}`}
+      accessibilityLabel={expanded ? tr(`收起 ${title}`, `Collapse ${title}`) : tr(`展开 ${title}`, `Expand ${title}`)}
       accessibilityState={{ expanded }}
       onPress={onToggle}
       style={({ pressed }) => [
@@ -185,7 +187,7 @@ export function StudioSectionToggle({
           {badge ? <TagChip label={badge} tone={expanded ? 'owner' : 'neutral'} /> : null}
         </View>
         <Text variant="caption" tone={expanded ? 'accent' : 'muted'}>
-          {expanded ? '收起工作室 ▲' : '展开工作室 ▼'}
+          {expanded ? tr('收起工作室 ▲', 'Hide ▲') : tr('展开工作室 ▼', 'Show ▼')}
         </Text>
       </View>
     </Pressable>
@@ -195,7 +197,7 @@ export function StudioSectionToggle({
 export function StudioLoadingFallback() {
   return (
     <Card>
-      <Text variant="muted">正在加载工作室模块…</Text>
+      <Text variant="muted">{tr('正在加载工作室模块…', 'Loading Studio…')}</Text>
     </Card>
   );
 }

@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { tr } from '@/core/i18n';
+
 import { Button } from './Button';
 import { Card } from './Card';
 import { Row } from './layout';
@@ -30,7 +32,7 @@ export function SetRow({
             {detail}
           </Text>
         </View>
-        {onDelete ? <Button label="删除" variant="ghost" onPress={onDelete} /> : null}
+        {onDelete ? <Button label={tr('删除', 'Delete')} variant="ghost" onPress={onDelete} /> : null}
       </Row>
       {children}
     </Card>

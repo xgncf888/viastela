@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react';
 
 import { createId } from '@/core/id';
-import { computeLocalDay, currentTimeZone, isDaySwitch, saveToastMessage } from '@/core/local-day';
+import { computeLocalDay, currentTimeZone, isDaySwitch } from '@/core/local-day';
+import { saveToastMessage } from '@/core/local-day-copy';
 import { TREND_WINDOW_DAYS, weightListWindow, type WeightRecord } from '@/core/weight-stats';
 import { updateDaySwitch } from '@/data/profile';
 import { removeOutboxWeight, saveOutboxWeight, type OutboxSnapshot } from '@/data/record-outbox';

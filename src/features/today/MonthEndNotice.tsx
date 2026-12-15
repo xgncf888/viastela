@@ -14,6 +14,7 @@ import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { Row } from '@/ui/layout';
 import { Text } from '@/ui/Text';
+import { useI18n } from '@/ui/use-i18n';
 
 const DISMISS_KEY = 'viastela.month-end-banner-dismissed';
 
@@ -29,6 +30,7 @@ function writeDismissed(month: string): void {
 
 /** Last three civil days, and only when this month has no live balance update. */
 export function MonthEndNotice({ timeZone }: { timeZone: string }) {
+  const { t } = useI18n();
   const [visible, setVisible] = useState(false);
   const [month, setMonth] = useState<string | null>(null);
 
@@ -62,12 +64,12 @@ export function MonthEndNotice({ timeZone }: { timeZone: string }) {
   if (!visible) return null;
   return (
     <Card>
-      <Text variant="body">{MONTH_END_BANNER_COPY.message}</Text>
+      <Text variant="body">{t(MONTH_END_BANNER_COPY.message, 'Asset balances have not been updated this month')}</Text>
       <Row gap="sm" wrap>
-        <Button label={MONTH_END_BANNER_COPY.update} variant="ghost" onPress={() => router.push(MONTH_END_REMINDER_PATH)} />
+        <Button label={t(MONTH_END_BANNER_COPY.update, 'Update')} variant="ghost" onPress={() => router.push(MONTH_END_REMINDER_PATH)} />
         <Button
-          label={MONTH_END_BANNER_COPY.dismiss}
-          accessibilityLabel={MONTH_END_BANNER_COPY.dismissName}
+          label={t(MONTH_END_BANNER_COPY.dismiss, 'Close')}
+          accessibilityLabel={t(MONTH_END_BANNER_COPY.dismissName, 'Dismiss month-end reminder')}
           variant="ghost"
           onPress={() => {
             if (month) writeDismissed(month);

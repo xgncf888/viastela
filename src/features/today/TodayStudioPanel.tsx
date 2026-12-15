@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { useState } from 'react';
 import { Platform, View } from 'react-native';
 
 import { detectRuntimeHostMode } from '@/core/charioteer-plugin';
@@ -10,20 +10,13 @@ import { ensureStudioSyncRegistered } from '@/data/studio-sync-registry';
 import { openRecordSheet, type RecordSheetKind } from '@/features/record/record-sheet-store';
 import { Stack } from '@/ui/layout';
 import { LifeSynergyPlaygroundHub } from '@/ui/LifeSynergyPlaygroundHub';
+import { LifeMilestonesOkrHub } from '@/ui/LifeMilestonesOkrHub';
 import { OneTapSmartFlowCard } from '@/ui/OneTapSmartFlowCard';
 import { IsometricStudioStage, type SpatialModuleFilter } from '@/ui/IsometricStudioStage';
+import { TimeBlockMasteryHub } from '@/ui/TimeBlockMasteryHub';
+import { WearableSyncHub } from '@/ui/WearableSyncHub';
 
 ensureStudioSyncRegistered();
-
-const LazyTimeBlockMasteryHub = lazy(() =>
-  import('@/ui/TimeBlockMasteryHub').then((m) => ({ default: m.TimeBlockMasteryHub })),
-);
-const LazyWearableSyncHub = lazy(() =>
-  import('@/ui/WearableSyncHub').then((m) => ({ default: m.WearableSyncHub })),
-);
-const LazyLifeMilestonesOkrHub = lazy(() =>
-  import('@/ui/LifeMilestonesOkrHub').then((m) => ({ default: m.LifeMilestonesOkrHub })),
-);
 
 export default function TodayStudioPanel({
   accountingDay,
@@ -138,30 +131,30 @@ export default function TodayStudioPanel({
       />
 
       {activeModuleFilter === 'focus' ? (
-        <Suspense fallback={null}><LazyTimeBlockMasteryHub
+        <TimeBlockMasteryHub
           localDay={accountingDay}
           onSyncStudyRecord={onSaveStudy}
           onSyncTrainingSet={onSaveWorkout}
-        /></Suspense>
+        />
       ) : null}
 
       {activeModuleFilter === 'vitality' ? (
-        <Suspense fallback={null}><LazyWearableSyncHub
+        <WearableSyncHub
           latestWeightKg={latestWeightKg ?? undefined}
           localDay={accountingDay}
           onSyncWorkoutSet={onSaveWorkout}
           onSyncWeightKg={onSaveWeight}
-        /></Suspense>
+        />
       ) : null}
 
       {activeModuleFilter === 'wishes' ? (
         <Stack gap="md">
-          <Suspense fallback={null}><LazyLifeMilestonesOkrHub
+          <LifeMilestonesOkrHub
             localDay={accountingDay}
             latestWeightKg={latestWeightKg}
             totalWorkoutSets={trainingSets.length}
             totalStudyHours={studyRecords.reduce((sum, item) => sum + item.durationMinutes, 0) / 60}
-          /></Suspense>
+          />
           <LifeSynergyPlaygroundHub
             localDay={accountingDay}
             weightRecords={weightRecords}

@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 
 import { assetSaveNotice } from '@/core/asset-errors';
@@ -88,8 +88,9 @@ import { StudioLoadingFallback, StudioSectionToggle } from '@/ui/WorkbenchPills'
 
 import { quoteLineStatus, refreshOutcome } from './refresh-state';
 import { AccountForm, AssumptionsForm, BalanceForm, GoalForm, HoldingForm } from './sheets';
+import { lazyStudio } from '@/features/shell/lazy-studio';
 
-const LazyAssetsStudioPanel = lazy(() => import('./AssetsStudioPanel'));
+const LazyAssetsStudioPanel = lazyStudio((mod) => mod.AssetsStudioPanel, { silent: true });
 
 const DEFAULT_RATES: [number, number, number] = [0.03, 0.05, 0.07];
 

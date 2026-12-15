@@ -1,3 +1,4 @@
+import { tr } from '@/core/i18n';
 import { lastNLocalDays } from '@/core/local-day';
 import { earliestPerDay, formatKg, recordsOnDay, sevenDayAverageView, type WeightRecord } from '@/core/weight-stats';
 
@@ -34,8 +35,8 @@ export function todayReadout(
   todayCount: number,
   hasHistory: boolean,
 ): { loading: string | null; firstRecord: string | null } {
-  if (!ready) return { loading: LOADING_TEXT, firstRecord: null };
-  if (todayCount === 0 && !hasHistory) return { loading: null, firstRecord: FIRST_RECORD_TITLE };
+  if (!ready) return { loading: tr(LOADING_TEXT, 'Loading'), firstRecord: null };
+  if (todayCount === 0 && !hasHistory) return { loading: null, firstRecord: tr(FIRST_RECORD_TITLE, 'Log your first weigh-in') };
   return { loading: null, firstRecord: null };
 }
 
@@ -49,19 +50,19 @@ export function averageCaption(records: readonly WeightRecord[], endDay: string)
   if (view.status === 'insufficient') {
     const count = recordedDaysInWeek(records, endDay);
     return {
-      headline: '数据不足',
-      detail: `近 7 天有 ${count} 天记录，满 4 天后显示均重`,
+      headline: tr('数据不足', 'Not enough data'),
+      detail: tr(`近 7 天有 ${count} 天记录，满 4 天后显示均重`, `${count} of 7 days logged · need 4`),
     };
   }
   return {
     headline: formatKg(view.kilograms),
-    detail: 'kg · 每天最早的一笔，没有记录的日子不计入',
+    detail: tr('kg · 每天最早的一笔，没有记录的日子不计入', 'kg · first weigh-in of each day'),
   };
 }
 
 /** First row of a local day is the morning weigh-in. Later rows that day are repeats. */
 export function weighInLabel(index: number): string {
-  return index === 0 ? '晨重' : '复测';
+  return index === 0 ? tr('晨重', 'Morning') : tr('复测', 'Re-weigh');
 }
 
 /** Pending deletes stay in memory for undo and stay out of numbering and the average. */

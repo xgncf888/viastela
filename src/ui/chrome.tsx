@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BrandMark } from './BrandMark';
 import { layoutClassForWidth, type LayoutClass } from './layout-class';
 import { createNavPress } from './nav-press';
+import { NavIcon } from './NavIcon';
 import { immediatePressProps, washPressStyle } from './press';
 import { Text } from './Text';
 import { theme } from './theme';
@@ -133,6 +134,7 @@ export function TabBar({ children }: { children: ReactNode }) {
 
 export function NavItem({
   label,
+  icon,
   selected,
   onPress,
   placement = 'side',
@@ -185,6 +187,7 @@ export function NavItem({
           { backgroundColor: selected ? color.ink : 'transparent' },
         ]}
       />
+      {!side && icon ? <NavIcon kind={icon} color={selected ? color.ink : color.muted} selected={selected} /> : null}
       <Text
         variant="tab"
         tone={selected ? 'ink' : 'muted'}
@@ -268,6 +271,7 @@ const styles = StyleSheet.create({
     flexDirection: 'column',
     minHeight: theme.layout.tabBar,
     paddingHorizontal: theme.space.xs,
+    gap: 2,
   },
   sideIndicator: {
     width: theme.border.indicator,

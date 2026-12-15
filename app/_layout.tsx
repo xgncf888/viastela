@@ -1,4 +1,4 @@
-import 'react-native-gesture-handler';
+import '@/features/shell/gesture-handler';
 
 import { useEffect } from 'react';
 import { router, Stack } from 'expo-router';

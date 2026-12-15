@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, Platform, StyleSheet, Text, View, type TextStyle } from 'react-native';
 
+import { tr } from '@/core/i18n';
+
 import { Button } from './Button';
 import { Callout } from './layout';
 import { useLoadGate } from './use-load-gate';
@@ -11,9 +13,21 @@ export type LoadingRegionName = (typeof LOADING_REGION_NAMES)[number];
 
 export const LOAD_ERROR_TEXT = '没加载出来，检查网络后再试';
 export const LOAD_RETRY_LABEL = '重试';
+const LOAD_ERROR_TEXT_EN = 'Could not load. Check your connection and try again';
+
+const LOADING_REGION_NAMES_EN: Record<LoadingRegionName, string> = {
+  今日: 'Today',
+  体重记录: 'weight records',
+  训练记录: 'training records',
+  学习记录: 'study records',
+  资产: 'assets',
+  账户列表: 'accounts',
+  趋势图: 'trend chart',
+};
 
 export function loadingStatusLabel(name: string): string {
-  return `正在加载${name}`;
+  const english = LOADING_REGION_NAMES_EN[name as LoadingRegionName] ?? name;
+  return tr(`正在加载${name}`, `Loading ${english}`);
 }
 
 /** Timeout and a caller-supplied error both replace the skeleton with the callout. */
@@ -57,7 +71,7 @@ export function LoadingRegion({
 
   useEffect(() => {
     if (!failed || Platform.OS !== 'ios') return undefined;
-    AccessibilityInfo.announceForAccessibility(LOAD_ERROR_TEXT);
+    AccessibilityInfo.announceForAccessibility(tr(LOAD_ERROR_TEXT, LOAD_ERROR_TEXT_EN));
     return undefined;
   }, [failed]);
 
@@ -71,8 +85,8 @@ export function LoadingRegion({
       {failed ? (
         <View accessibilityRole="alert">
           <Callout
-            message={LOAD_ERROR_TEXT}
-            action={<Button label={LOAD_RETRY_LABEL} variant="secondary" tone="accent" onPress={retry} />}
+            message={tr(LOAD_ERROR_TEXT, LOAD_ERROR_TEXT_EN)}
+            action={<Button label={tr(LOAD_RETRY_LABEL, 'Retry')} variant="secondary" tone="accent" onPress={retry} />}
           />
         </View>
       ) : gate.showSkeleton ? (

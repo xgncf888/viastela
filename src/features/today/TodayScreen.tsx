@@ -1,15 +1,14 @@
-import { Fragment, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 
 import {
   computeLocalDay,
   formatClock,
-  formatMonthDay,
   isBeforeDaySwitch,
   parseDaySwitch,
   shiftLocalDay,
-  weekdayLabel,
 } from '@/core/local-day';
+import { formatMonthDay, weekdayLabel } from '@/core/local-day-copy';
 import { studyDaySummary, studyDetail, studyRecordsOnDay, type StudyRecord } from '@/core/study';
 import { formatTrainingLoad, trainingDaySummary, trainingSetsOnDay, type TrainingSet } from '@/core/training';
 import { formatKg, latestRecord, recordsOnDay, type WeightRecord } from '@/core/weight-stats';
@@ -40,21 +39,25 @@ import { CardRow, StatusCard } from '@/ui/StatusCard';
 import { Text } from '@/ui/Text';
 import { useTheme } from '@/ui/ThemeProvider';
 import { theme } from '@/ui/theme';
+import { useI18n } from '@/ui/use-i18n';
 import { useLoadGate } from '@/ui/use-load-gate';
 import { StudioLoadingFallback, StudioSectionToggle } from '@/ui/WorkbenchPills';
+import { lazyStudio } from '@/features/shell/lazy-studio';
 
-const LazyTodayStudioPanel = lazy(() => import('./TodayStudioPanel'));
+const LazyTodayStudioPanel = lazyStudio((mod) => mod.TodayStudioPanel, { silent: true });
 
-function shortWeekday(localDay: string): string {
-  return weekdayLabel(localDay).replace('星期', '周');
+function shortWeekday(localDay: string, isEn: boolean): string {
+  const label = weekdayLabel(localDay);
+  return isEn ? label.slice(0, 3) : label.replace('星期', '周');
 }
 
-function nightLine(daySwitch: string): string {
+function nightLine(daySwitch: string, t: (zh: string, en: string) => string): string {
   const { hour } = parseDaySwitch(daySwitch);
-  return `凌晨 ${hour} 点前的记录算作前一天`;
+  return t(`凌晨 ${hour} 点前的记录算作前一天`, `Entries before ${String(hour).padStart(2, '0')}:00 count toward yesterday`);
 }
 
 export function TodayScreen() {
+  const { t, isEn } = useI18n();
   const { needsReauth, requestLogin } = useAuth();
   const {
     ready,
@@ -103,14 +106,18 @@ export function TodayScreen() {
   const trainingToday = trainingSetsOnDay(countedTraining, accounting);
   const studyToday = studyRecordsOnDay(countedStudy, accounting);
   const readout = todayReadout(ready, today.length, last !== null);
-  const trainingTitle = beforeSwitch ? `${formatMonthDay(accounting)}的训练` : '今天的训练';
-  const studyTitle = beforeSwitch ? `${formatMonthDay(accounting)}的学习` : '今天的学习';
+  const trainingTitle = beforeSwitch
+    ? t(`${formatMonthDay(accounting)}的训练`, `${formatMonthDay(accounting)} workout`)
+    : t('今天的训练', "Today's workout");
+  const studyTitle = beforeSwitch
+    ? t(`${formatMonthDay(accounting)}的学习`, `${formatMonthDay(accounting)} study`)
+    : t('今天的学习', "Today's study");
   const allLogged = visibleToday.length > 0 && trainingToday.length > 0 && studyToday.length > 0;
   const expiredBanner =
     needsReauth && unsavedRecordCount([failedIds, training.failedIds, study.failedIds]) > 0 ? (
       <Banner
-        message={SESSION_EXPIRED_BANNER}
-        action={<Button label={SESSION_EXPIRED_ACTION} variant="secondary" onPress={requestLogin} />}
+        message={t(SESSION_EXPIRED_BANNER, 'Your sign-in expired. These records are not saved yet')}
+        action={<Button label={t(SESSION_EXPIRED_ACTION, 'Sign in again')} variant="secondary" onPress={requestLogin} />}
       />
     ) : null;
   const loggedCount =
@@ -127,14 +134,14 @@ export function TodayScreen() {
       <Content width="wide" inset={inset}>
         {expiredBanner}
         <ScreenHeader
-          kicker="今日"
-          title={`${formatMonthDay(accounting)} ${shortWeekday(accounting)}`}
+          kicker={t('今日', 'Today')}
+          title={`${formatMonthDay(accounting)} ${shortWeekday(accounting, isEn)}`}
           trailing={layout === 'compact' ? <BrandMark /> : undefined}
           subtitle={{
             failed: refreshError || training.refreshError || study.refreshError,
             refreshing: refreshing || training.refreshing || study.refreshing,
-            hint: beforeSwitch ? nightLine(daySwitch) : null,
-            description: allLogged ? '今天都记完了' : null,
+            hint: beforeSwitch ? nightLine(daySwitch, t) : null,
+            description: allLogged ? t('今天都记完了', 'All three logged today') : null,
             timeZone,
             onRetry: () => {
               void reload();
@@ -175,14 +182,14 @@ export function TodayScreen() {
                 <Stack gap="sm">
                   <Row justify="between" align="center" gap="sm">
                     <Row gap="sm" align="center">
-                      <Text variant="heading">{beforeSwitch ? `${formatMonthDay(accounting)}的记录` : '今天的记录'}</Text>
+                      <Text variant="heading">{beforeSwitch ? t(`${formatMonthDay(accounting)}的记录`, `${formatMonthDay(accounting)} records`) : t('今天的记录', "Today's records")}</Text>
                       {loggedCount > 0 && !allLogged ? (
-                        <Text variant="label">{`已记 ${loggedCount}/3`}</Text>
+                        <Text variant="label">{t(`已记 ${loggedCount}/3`, `${loggedCount}/3 logged`)}</Text>
                       ) : null}
                     </Row>
                     {last && today.length > 0 ? (
                       <Button
-                        label={`再记 ${formatKg(last.weightKg)} kg`}
+                        label={t(`再记 ${formatKg(last.weightKg)} kg`, `Repeat ${formatKg(last.weightKg)} kg`)}
                         variant="secondary"
                         onPress={() => openRecordSheet(last.weightKg)}
                       />
@@ -192,18 +199,18 @@ export function TodayScreen() {
                   {readout.firstRecord ? (
                     <EmptyState
                       title={readout.firstRecord}
-                      description="记下体重后，这里会显示近 7 日均重。"
-                      action={<Button label="记录" variant="secondary" onPress={() => openRecordSheet()} />}
+                      description={t('记下体重后，这里会显示近 7 日均重。', 'After you log a weight, the 7-day average shows here.')}
+                      action={<Button label={t('记录', 'Log')} variant="secondary" onPress={() => openRecordSheet()} />}
                     />
                   ) : null}
                   {today.length === 0 && last ? (
                     <EmptyState
-                      title="今天还没有记录"
-                      description="再记会带上上次的体重，点保存后才会写入。"
+                      title={t('今天还没有记录', 'Nothing logged today')}
+                      description={t('再记会带上上次的体重，点保存后才会写入。', 'Log again starts from your last weight. Nothing is saved until you tap Save.')}
                       illustration={{ uri: crayonboxUri(CRAYON_TODAY_EMPTY) }}
                       action={
                         <Button
-                          label={`再记 ${formatKg(last.weightKg)} kg`}
+                          label={t(`再记 ${formatKg(last.weightKg)} kg`, `Repeat ${formatKg(last.weightKg)} kg`)}
                           variant="secondary"
                           onPress={() => openRecordSheet(last.weightKg)}
                         />
@@ -224,7 +231,7 @@ export function TodayScreen() {
                               </Text>
                             </Row>
                             {failed ? null : (
-                              <Button label="删除" variant="ghost" onPress={() => scheduleDelete(record.id)} />
+                              <Button label={t('删除', 'Delete')} variant="ghost" onPress={() => scheduleDelete(record.id)} />
                             )}
                           </Row>
                           {failed ? (
@@ -259,7 +266,7 @@ export function TodayScreen() {
             showSkeleton={weightGate.showSkeleton}
             timedOut={weightGate.timedOut}
             recorded={visibleToday.length > 0}
-            summary={visibleToday[0] ? `${formatKg(visibleToday[0].weightKg)} kg` : '未记录'}
+            summary={visibleToday[0] ? `${formatKg(visibleToday[0].weightKg)} kg` : t('未记录', 'Not logged')}
             hint={visibleToday[0] ? formatClock(visibleToday[0].recordedAt, visibleToday[0].tz) : undefined}
           />
           <Stack gap="sm">
@@ -276,11 +283,11 @@ export function TodayScreen() {
               }
             >
               {trainingToday.length === 0 ? (
-                <StatusCard summary="未记录" actionLabel="记一笔" onAction={() => openRecordSheet(undefined, 'training')} />
+                <StatusCard summary={t('未记录', 'Not logged')} actionLabel={t('记一笔', 'Log')} onAction={() => openRecordSheet(undefined, 'training')} />
               ) : (
                 <StatusCard
                   summary={trainingDaySummary(trainingToday)}
-                  hint={trainingDetail ? '收起' : '查看每组'}
+                  hint={trainingDetail ? t('收起', 'Hide') : t('查看每组', 'Show sets')}
                   onPress={() => setTrainingDetail((open) => !open)}
                 />
               )}
@@ -300,11 +307,11 @@ export function TodayScreen() {
               }
             >
               {studyToday.length === 0 ? (
-                <StatusCard summary="未记录" actionLabel="记一笔" onAction={() => openRecordSheet(undefined, 'study')} />
+                <StatusCard summary={t('未记录', 'Not logged')} actionLabel={t('记一笔', 'Log')} onAction={() => openRecordSheet(undefined, 'study')} />
               ) : (
                 <StatusCard
                   summary={studyDaySummary(studyToday)}
-                  hint={studyOpen ? '收起' : '查看记录'}
+                  hint={studyOpen ? t('收起', 'Hide') : t('查看记录', 'Show records')}
                   onPress={() => setStudyOpen((open) => !open)}
                 />
               )}
@@ -319,7 +326,7 @@ export function TodayScreen() {
                 <SetRow
                   key={set.id}
                   title={set.exercise}
-                  detail={`${set.reps} 次 · ${formatTrainingLoad(set)}`}
+                  detail={t(`${set.reps} 次 · ${formatTrainingLoad(set)}`, `${set.reps} reps · ${formatTrainingLoad(set)}`)}
                   onDelete={failed ? undefined : () => training.scheduleDelete(set.id)}
                 >
                   {failed ? (
@@ -354,7 +361,7 @@ export function TodayScreen() {
           : null}
 
         <StudioSectionToggle
-          title="星途工作室 · 2.5D 舞台与专注工坊"
+          title={t('星途工作室 · 2.5D 舞台与专注工坊', 'Studio · 2.5D stage and focus')}
           badge={`${loggedCount}/3`}
           expanded={studioExpanded}
           onToggle={() => setStudioExpanded((prev) => !prev)}
@@ -391,14 +398,15 @@ function FailedSaveRow({
   onRetry: () => void;
   onDismiss: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <Row gap="xs" align="center" wrap>
       <Text variant="muted" tone="danger">
-        未保存 ·
+        {t('未保存 ·', 'Not saved ·')}
       </Text>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="重试"
+        accessibilityLabel={t('重试', 'Retry')}
         onPress={onRetry}
         style={{
           minHeight: theme.layout.control,
@@ -407,10 +415,10 @@ function FailedSaveRow({
         }}
       >
         <Text variant="muted" tone="accent">
-          重试
+          {t('重试', 'Retry')}
         </Text>
       </Pressable>
-      <Button label="放弃" variant="ghost" onPress={onDismiss} />
+      <Button label={t('放弃', 'Discard')} variant="ghost" onPress={onDismiss} />
     </Row>
   );
 }
@@ -443,6 +451,7 @@ function WeeklyRhythmCard({
   studyRecords: readonly StudyRecord[];
 }) {
   const { color } = useTheme();
+  const { t, isEn } = useI18n();
   const [selectedDay, setSelectedDay] = useState<string>(endDay);
 
   const days = Array.from({ length: 7 }, (_, index) => {
@@ -466,9 +475,9 @@ function WeeklyRhythmCard({
   const totalStudyMin = days.reduce((sum, item) => sum + item.studyMinutes, 0);
 
   const rows: { key: 'weight' | 'training' | 'study'; label: string; isRecorded: (day: (typeof days)[number]) => boolean }[] = [
-    { key: 'weight', label: '晨重', isRecorded: (day) => day.hasWeight },
-    { key: 'training', label: '训练', isRecorded: (day) => day.trainingCount > 0 },
-    { key: 'study', label: '学习', isRecorded: (day) => day.studyCount > 0 },
+    { key: 'weight', label: t('晨重', 'Weight'), isRecorded: (day) => day.hasWeight },
+    { key: 'training', label: t('训练', 'Training'), isRecorded: (day) => day.trainingCount > 0 },
+    { key: 'study', label: t('学习', 'Study'), isRecorded: (day) => day.studyCount > 0 },
   ];
 
   return (
@@ -476,17 +485,22 @@ function WeeklyRhythmCard({
       <Card>
         <Row justify="between" align="center" gap="sm" wrap>
           <Row gap="sm" align="center">
-            <Text variant="heading">近 7 天</Text>
-            <Text variant="caption">{`晨重 ${activeWeightDays}/7 · 训练 ${totalSets} 组 · 学习 ${totalStudyMin} 分钟`}</Text>
+            <Text variant="heading">{t('近 7 天', 'Last 7 days')}</Text>
+            <Text variant="caption">
+              {t(
+                `晨重 ${activeWeightDays}/7 · 训练 ${totalSets} 组 · 学习 ${totalStudyMin} 分钟`,
+                `Weight ${activeWeightDays}/7 · Training ${totalSets} sets · Study ${totalStudyMin} min`,
+              )}
+            </Text>
           </Row>
           <Row gap="md" align="center">
             <Row gap="xs" align="center">
               <RhythmMarker recorded />
-              <Text variant="caption">已记</Text>
+              <Text variant="caption">{t('已记', 'Logged')}</Text>
             </Row>
             <Row gap="xs" align="center">
               <RhythmMarker recorded={false} />
-              <Text variant="caption">未记</Text>
+              <Text variant="caption">{t('未记', 'Missed')}</Text>
             </Row>
           </Row>
         </Row>
@@ -501,7 +515,7 @@ function WeeklyRhythmCard({
                 <Pressable
                   key={item.dayKey}
                   accessibilityRole="button"
-                  accessibilityLabel={`${formatMonthDay(item.dayKey)} ${shortWeekday(item.dayKey)}`}
+                  accessibilityLabel={`${formatMonthDay(item.dayKey)} ${shortWeekday(item.dayKey, isEn)}`}
                   accessibilityState={{ selected: isSelected }}
                   onPress={() => setSelectedDay(item.dayKey)}
                   style={{
@@ -514,9 +528,9 @@ function WeeklyRhythmCard({
                     backgroundColor: isSelected ? color.fill : 'transparent',
                   }}
                 >
-                  <Text variant="caption">{shortWeekday(item.dayKey)}</Text>
+                  <Text variant="caption">{shortWeekday(item.dayKey, isEn)}</Text>
                   <Text variant="label" tone={isToday ? 'ink' : 'muted'}>
-                    {isToday ? '今日' : item.dayKey.slice(8)}
+                    {isToday ? t('今日', 'Today') : item.dayKey.slice(8)}
                   </Text>
                 </Pressable>
               );
@@ -536,7 +550,7 @@ function WeeklyRhythmCard({
                     <Pressable
                       key={`${row.key}-${item.dayKey}`}
                       accessibilityRole="button"
-                      accessibilityLabel={`${formatMonthDay(item.dayKey)} ${row.label} ${recorded ? '已记' : '未记'}`}
+                      accessibilityLabel={`${formatMonthDay(item.dayKey)} ${row.label} ${recorded ? t('已记', 'Logged') : t('未记', 'Missed')}`}
                       accessibilityState={{ selected: isSelected }}
                       onPress={() => setSelectedDay(item.dayKey)}
                       style={{
@@ -569,9 +583,12 @@ function WeeklyRhythmCard({
             }}
           >
             <Row justify="between" align="center" gap="sm" wrap>
-              <Text variant="caption">{`${formatMonthDay(activeDay.dayKey)} ${shortWeekday(activeDay.dayKey)}`}</Text>
+              <Text variant="caption">{`${formatMonthDay(activeDay.dayKey)} ${shortWeekday(activeDay.dayKey, isEn)}`}</Text>
               <Text variant="caption">
-                {`晨重 ${activeDay.hasWeight ? '已记' : '未记'} · 训练 ${activeDay.trainingCount} 组 · 学习 ${activeDay.studyMinutes > 0 ? `${activeDay.studyMinutes} 分钟` : activeDay.studyCount > 0 ? `${activeDay.studyCount} 项` : '0 分钟'}`}
+                {t(
+                  `晨重 ${activeDay.hasWeight ? '已记' : '未记'} · 训练 ${activeDay.trainingCount} 组 · 学习 ${activeDay.studyMinutes > 0 ? `${activeDay.studyMinutes} 分钟` : activeDay.studyCount > 0 ? `${activeDay.studyCount} 项` : '0 分钟'}`,
+                  `Weight ${activeDay.hasWeight ? 'logged' : 'missed'} · Training ${activeDay.trainingCount} sets · Study ${activeDay.studyMinutes > 0 ? `${activeDay.studyMinutes} min` : activeDay.studyCount > 0 ? `${activeDay.studyCount} items` : '0 min'}`,
+                )}
               </Text>
             </Row>
           </View>
@@ -582,7 +599,8 @@ function WeeklyRhythmCard({
 }
 
 function RecordEntry() {
-  return <Button label="记录" fill onPress={() => openRecordSheet()} />;
+  const { t } = useI18n();
+  return <Button label={t('记录', 'Log')} fill onPress={() => openRecordSheet()} />;
 }
 
 /**
@@ -605,9 +623,10 @@ function AverageBlock({
   showSkeleton: boolean;
   timedOut: boolean;
 }) {
+  const { t } = useI18n();
   const phase = weightColumnPhase({ ready, failed, showSkeleton, timedOut });
   const caption = averageCaption(records, endDay);
-  const insufficient = caption.headline === '数据不足';
+  const insufficient = caption.headline === t('数据不足', 'Not enough data');
   const value =
     phase === 'content' ? (
       <Text variant={insufficient ? 'heading' : 'display'}>{caption.headline}</Text>
@@ -626,7 +645,7 @@ function AverageBlock({
     <Card>
       <View style={{ minHeight: averageBlockBodyHeight(), gap: theme.space.sm }}>
         <LineBox height={theme.lineHeight.sm}>
-          <Text variant="muted" style={{ lineHeight: theme.lineHeight.sm }}>7 日均重</Text>
+          <Text variant="muted" style={{ lineHeight: theme.lineHeight.sm }}>{t('7 日均重', '7-day average')}</Text>
         </LineBox>
         <LineBox height={theme.lineHeight.display} hidden={phase === 'wait' || phase === 'skeleton'}>
           {value}
@@ -677,11 +696,12 @@ function WeightColumn({
   summary: string;
   hint?: string;
 }) {
+  const { t } = useI18n();
   const phase = weightColumnPhase({ ready, failed, showSkeleton, timedOut });
   return (
     <View testID="today-weight-column">
       <Stack gap="sm">
-        <Text variant="heading">体重</Text>
+        <Text variant="heading">{t('体重', 'Weight')}</Text>
         {phase === 'dash' ? (
           <Card>
             <Text variant="muted">—</Text>
@@ -693,7 +713,7 @@ function WeightColumn({
           </Card>
         ) : null}
         {phase === 'content' && !recorded ? (
-          <StatusCard summary="未记录" actionLabel="记一笔" onAction={() => openRecordSheet()} />
+          <StatusCard summary={t('未记录', 'Not logged')} actionLabel={t('记一笔', 'Log')} onAction={() => openRecordSheet()} />
         ) : null}
         {phase === 'content' && recorded ? <StatusCard summary={summary} hint={hint} /> : null}
       </Stack>

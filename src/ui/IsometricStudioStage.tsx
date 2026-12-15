@@ -1,4 +1,4 @@
-import { createElement, lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { createElement, useEffect, useMemo, useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -69,6 +69,8 @@ import { parseOmnibarCommand } from '@/core/omnibar';
 import { addLedgerTransaction } from '@/data/bookkeeping';
 
 import { ISLAND_3D_DATA_URI } from './island-assets';
+import { BookkeepingLedgerHub } from './BookkeepingLedgerHub';
+import { KnowledgeGraphCornerHub } from './KnowledgeGraphCornerHub';
 import { StudioMatrixBentoCard } from './StudioMatrixBentoCard';
 import { TimePricingHub } from './TimePricingHub';
 import { useI18n } from './use-i18n';
@@ -77,13 +79,6 @@ import { Text } from './Text';
 import { theme } from './theme';
 import { useTheme } from './ThemeProvider';
 import { showToast } from './toast';
-
-const LazyBookkeepingLedgerHub = lazy(() =>
-  import('./BookkeepingLedgerHub').then((m) => ({ default: m.BookkeepingLedgerHub })),
-);
-const LazyKnowledgeGraphCornerHub = lazy(() =>
-  import('./KnowledgeGraphCornerHub').then((m) => ({ default: m.KnowledgeGraphCornerHub })),
-);
 
 export type SanctuaryPerspective = 'diorama' | 'ledger' | 'timeprice' | 'daycycle' | 'summary';
 export type LifeZoneKey = 'focus' | 'vitality' | 'wishes';
@@ -4053,7 +4048,7 @@ export function IsometricStudioStage({
           </View>
           {lowerWorkspaceTab === 'knowledge' || lowerWorkspaceTab === 'split' ? (
             <View style={{ paddingHorizontal: 14, paddingBottom: 12 }}>
-              <Suspense fallback={null}><LazyKnowledgeGraphCornerHub
+              <KnowledgeGraphCornerHub
                 localDay={localDay}
                 totalStudyMinutesLive={trackedMinsToday}
                 onLogStudyMinutes={(title, mins) => {
@@ -4067,7 +4062,7 @@ export function IsometricStudioStage({
                   setTimeBlocks(readTimeBlocks());
                   triggerStageBurst('focus', `+${mins}m 知识图谱`, pal.goldAccent, 'page');
                 }}
-              /></Suspense>
+              />
             </View>
           ) : null}
         </View>
@@ -4076,7 +4071,7 @@ export function IsometricStudioStage({
       {/* Perspective 1B: Dedicated Bookkeeping & Budget Hub */}
       {perspective === 'ledger' ? (
         <View style={{ padding: 12 }}>
-          <Suspense fallback={null}><LazyBookkeepingLedgerHub localDay={localDay} /></Suspense>
+          <BookkeepingLedgerHub localDay={localDay} />
         </View>
       ) : null}
 

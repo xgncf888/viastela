@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 import { router, usePathname } from 'expo-router';
 
@@ -9,7 +9,8 @@ import {
   detectRuntimeHostMode,
   type RuntimeHostMode,
 } from '@/core/charioteer-plugin';
-import { computeLocalDay, formatMonthDay } from '@/core/local-day';
+import { computeLocalDay } from '@/core/local-day';
+import { formatMonthDay } from '@/core/local-day-copy';
 import { isLocalOnlySession } from '@/data/auth';
 import { useAuth } from '@/features/auth/AuthProvider';
 import {
@@ -37,9 +38,10 @@ import { Text } from '@/ui/Text';
 import { useTheme } from '@/ui/ThemeProvider';
 import { theme } from '@/ui/theme';
 import { useI18n } from '@/ui/use-i18n';
+import { lazyStudio } from '@/features/shell/lazy-studio';
 
-const LazyStudioShellOverlays = lazy(() => import('./StudioShellOverlays'));
-const LazyStudioSyncBridge = lazy(() => import('./StudioSyncBridge'));
+const LazyStudioShellOverlays = lazyStudio((mod) => mod.StudioShellOverlays, { silent: true });
+const LazyStudioSyncBridge = lazyStudio((mod) => mod.StudioSyncBridge, { silent: true });
 
 const TABS: readonly {
   id: 'today' | 'assets' | 'trend' | 'timeline' | 'me' | 'ledger' | 'study' | 'browser' | 'fitness';
@@ -74,7 +76,7 @@ function currentTab(pathname: string): TabId {
   if (pathname.startsWith('/assets')) return 'assets';
   if (pathname.startsWith('/trend')) return 'trend';
   if (pathname.startsWith('/timeline')) return 'timeline';
-  if (pathname.startsWith('/me')) return 'me';
+  if (pathname.startsWith('/me') || pathname.startsWith('/studio')) return 'me';
   return 'today';
 }
 
@@ -227,14 +229,13 @@ function ShellDeletedRecordBanner() {
 export function AppShell({ children }: { children: ReactNode }) {
   const { session } = useAuth();
   const { toggleTheme } = useTheme();
-  const { locale, toggleLocale, t } = useI18n();
+  const { locale, toggleLocale } = useI18n();
   const layout = useLayoutClass();
   const side = layout !== 'compact';
   const routeTab = currentTab(usePathname());
   const [armed, setArmed] = useState<{ id: TabId; route: TabId } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [scopeOpen, setScopeOpen] = useState(false);
-  const [studioDrawerOpen, setStudioDrawerOpen] = useState(false);
   const [hostAttached, setHostAttached] = useState(false);
   const [readySessionUserId, setReadySessionUserId] = useState<string | null>(null);
   const current = armed && armed.route === routeTab ? armed.id : routeTab;
@@ -417,11 +418,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           setPaletteOpen(false);
           return;
         }
-        if (studioDrawerOpen) {
-          event.preventDefault();
-          setStudioDrawerOpen(false);
-          return;
-        }
         if (getRecordSheetSnapshot().open) {
           event.preventDefault();
           closeRecordSheet();
@@ -498,9 +494,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       delete hostWindow.__viastelaDesktop;
       delete hostWindow.__charioteerPlugin;
     };
-  }, [baseManifest, executeCommandById, paletteOpen, runtimeMode, scopeOpen, studioDrawerOpen, toggleLocale, toggleTheme]);
+  }, [baseManifest, executeCommandById, paletteOpen, runtimeMode, scopeOpen, toggleLocale, toggleTheme]);
 
-  const shouldMountOverlays = studioDrawerOpen || paletteOpen || scopeOpen;
+  const shouldMountOverlays = paletteOpen || scopeOpen;
 
   return (
     <ShellFrame
@@ -520,22 +516,13 @@ export function AppShell({ children }: { children: ReactNode }) {
               <NavItem
                 key={tab.id}
                 placement="tab"
+                icon={tab.icon}
                 label={locale === 'en' ? tab.enLabel : tab.label}
-                selected={current === tab.id}
+                // Studio screens live under 「我的」, so that tab stays lit while one is open.
+                selected={current === tab.id || (tab.id === 'me' && activeStudioTab !== null)}
                 onPress={() => go(tab)}
               />
             ))}
-            <NavItem
-              placement="tab"
-              allowRepeatPress
-              label={
-                activeStudioTab
-                  ? `✦ ${locale === 'en' ? activeStudioTab.enLabel : activeStudioTab.label}`
-                  : t('工作室', 'Studio')
-              }
-              selected={Boolean(activeStudioTab) || studioDrawerOpen}
-              onPress={() => setStudioDrawerOpen((open) => !open)}
-            />
           </TabBar>
         )
       }
@@ -544,12 +531,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       {shouldMountOverlays ? (
         <Suspense fallback={<View />}>
           <LazyStudioShellOverlays
-            studioDrawerOpen={!side && studioDrawerOpen}
             paletteOpen={paletteOpen}
             scopeOpen={scopeOpen}
             runtimeMode={runtimeMode}
-            onCloseStudioDrawer={() => setStudioDrawerOpen(false)}
-            onOpenPalette={() => setPaletteOpen(true)}
             onClosePalette={() => setPaletteOpen(false)}
             onCloseScope={() => setScopeOpen(false)}
             onNavigateHref={(href) => {

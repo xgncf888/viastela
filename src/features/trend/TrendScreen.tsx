@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useEffect, useState } from 'react';
+import { Fragment, Suspense, useEffect, useState } from 'react';
 
 import { computeLocalDay, formatClock, formatMonthDay, weekdayLabel } from '@/core/local-day';
 import { formatKg, summarizeWindow } from '@/core/weight-stats';
@@ -24,8 +24,9 @@ import { theme } from '@/ui/theme';
 import { StudioLoadingFallback, StudioSectionToggle } from '@/ui/WorkbenchPills';
 
 import { chartSeries } from './chart-model';
+import { lazyStudio } from '@/features/shell/lazy-studio';
 
-const LazyTrendStudioPanel = lazy(() => import('./TrendStudioPanel'));
+const LazyTrendStudioPanel = lazyStudio((mod) => mod.TrendStudioPanel, { silent: true });
 
 function shortWeekday(localDay: string): string {
   return weekdayLabel(localDay).replace('星期', '周');

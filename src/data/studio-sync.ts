@@ -38,6 +38,7 @@ import type { Json } from './database.types';
 import { liveRows } from './live-rows';
 import { localStore } from './local-store';
 import { createPersistedStoreBus, type PersistedStoreListener } from './persisted-store';
+import { STUDIO_OUTBOX_PREFIX, STUDIO_OWNER_KEY } from './studio-storage-keys';
 
 export type StudioSyncStatus = {
   mode: 'local' | 'synced' | 'syncing' | 'offline-queued';
@@ -72,8 +73,8 @@ function activeDriver(): StudioSyncDriver {
   };
 }
 
-const OUTBOX_PREFIX = 'viastela.studio-outbox.v1.';
-const OWNER_KEY = 'viastela.studio-owner.v1';
+const OUTBOX_PREFIX = STUDIO_OUTBOX_PREFIX;
+const OWNER_KEY = STUDIO_OWNER_KEY;
 
 const statusBus = createPersistedStoreBus();
 let currentStatus: StudioSyncStatus = {

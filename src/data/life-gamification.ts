@@ -9,10 +9,11 @@ import {
 
 import { createPersistedStore, createPersistedStoreBus, type PersistedStoreListener } from './persisted-store';
 import { enqueueCurrentSettingsMutation, isApplyingRemoteStudioPatch } from './studio-sync';
+import { STUDIO_STORE_KEYS } from './studio-storage-keys';
 
-const PLEDGE_VAULT_KEY = 'viastela.pledge_vault.v1';
-const TIME_CAPSULES_KEY = 'viastela.time_capsules.v1';
-const SANCTUARY_STAGE_KEY = 'viastela.sanctuary_stage.v1';
+const PLEDGE_VAULT_KEY = STUDIO_STORE_KEYS.pledgeVault;
+const TIME_CAPSULES_KEY = STUDIO_STORE_KEYS.timeCapsules;
+const SANCTUARY_STAGE_KEY = STUDIO_STORE_KEYS.sanctuaryStage;
 
 const gamificationBus = createPersistedStoreBus();
 

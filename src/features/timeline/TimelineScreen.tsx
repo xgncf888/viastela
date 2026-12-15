@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { computeLocalDay, currentTimeZone } from '@/core/local-day';
@@ -40,8 +40,9 @@ import { StudioLoadingFallback, StudioSectionToggle } from '@/ui/WorkbenchPills'
 
 import { JournalSheet, type JournalSeed } from './JournalSheet';
 import { TimelineScroll } from './TimelineScroll';
+import { lazyStudio } from '@/features/shell/lazy-studio';
 
-const LazyTimelineStudioPanel = lazy(() => import('./TimelineStudioPanel'));
+const LazyTimelineStudioPanel = lazyStudio((mod) => mod.TimelineStudioPanel, { silent: true });
 
 const FILTERS: { id: TimelineFilter; label: string }[] = [
   { id: 'all', label: '全部' },

@@ -3,14 +3,28 @@ import { Platform } from 'react-native';
 
 import { countPendingForSignOut, signOut, subscribeSignOutPending } from '@/data/auth';
 import { ensureRecordSignOutRegistered } from '@/data/record-sign-out';
+import { isStudioPendingUnknown } from '@/data/studio-pending-unknown';
 import { showToast } from '@/ui/toast';
 
 export const SIGN_OUT_KEEP_LABEL = '先不退出';
+const UNSYNCED_BODY = '这些改动只存在这台设备上，现在退出会丢失。连上网络后再点一次「退出登录」，会先同步再退出。';
 
-export function unsyncedSignOutCopy(pending: number) {
+/**
+ * `pending` is null when Studio's queue could not be read (its chunk is not loaded), so no honest number
+ * exists. The wording is Hazel's; the body, the keep button and the dialog behaviour are the same.
+ */
+export function unsyncedSignOutCopy(pending: number | null) {
+  if (pending === null) {
+    return {
+      title: '还有没同步的改动',
+      body: UNSYNCED_BODY,
+      keep: SIGN_OUT_KEEP_LABEL,
+      discard: '仍然退出，丢弃未同步的改动',
+    };
+  }
   return {
     title: `还有 ${pending} 条没同步`,
-    body: '这些改动只存在这台设备上，现在退出会丢失。连上网络后再点一次「退出登录」，会先同步再退出。',
+    body: UNSYNCED_BODY,
     keep: SIGN_OUT_KEEP_LABEL,
     discard: `仍然退出，丢弃 ${pending} 条`,
   };
@@ -25,7 +39,7 @@ export type GuardedSignOutPhase = 'idle' | 'syncing' | 'blocked' | 'leaving';
  */
 export function useGuardedSignOut() {
   const [phase, setPhase] = useState<GuardedSignOutPhase>('idle');
-  const [pending, setPending] = useState(0);
+  const [pending, setPending] = useState<number | null>(0);
   const busy = useRef(false);
   const mounted = useRef(true);
 
@@ -46,7 +60,7 @@ export function useGuardedSignOut() {
       const result = await signOut({ discardPending });
       if (!mounted.current) return;
       if (result.status === 'blocked') {
-        setPending(result.pending);
+        setPending(isStudioPendingUnknown() ? null : result.pending);
         setPhase('blocked');
       } else {
         setPhase('idle');
@@ -72,7 +86,7 @@ export function useGuardedSignOut() {
           void run(false);
           return;
         }
-        setPending(next);
+        setPending(isStudioPendingUnknown() ? null : next);
       });
     };
     const unsubscribe = subscribeSignOutPending(recount);

@@ -12,10 +12,11 @@ import {
 
 import { createPersistedStore, createPersistedStoreBus, type PersistedStoreListener } from './persisted-store';
 import { enqueueStudioMutation, isApplyingRemoteStudioPatch } from './studio-sync';
+import { STUDIO_STORE_KEYS } from './studio-storage-keys';
 
-const MILESTONES_KEY = 'viastela.life_milestones.v1';
-const OKR_KEY = 'viastela.okr_objectives.v1';
-const HABITS_KEY = 'viastela.daily_habits.v1';
+const MILESTONES_KEY = STUDIO_STORE_KEYS.milestones;
+const OKR_KEY = STUDIO_STORE_KEYS.okrs;
+const HABITS_KEY = STUDIO_STORE_KEYS.habits;
 
 const lifeOkrBus = createPersistedStoreBus();
 

@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import { formatMonthDay } from './local-day';
 import { parseWeightKg } from './weight-input';
 import { formatKg } from './weight-stats';
@@ -12,6 +13,18 @@ export const BAND_LABEL: Record<BandLevel, string> = {
   heavy: '重',
   extra_heavy: '加重',
 };
+
+const BAND_LABEL_EN: Record<BandLevel, string> = {
+  light: 'light',
+  medium: 'medium',
+  heavy: 'heavy',
+  extra_heavy: 'extra heavy',
+};
+
+function bandLabelEn(level: string | null): string {
+  if (level && (BAND_LEVELS as readonly string[]).includes(level)) return BAND_LABEL_EN[level as BandLevel];
+  return level ?? '';
+}
 
 export function bandLabel(level: string | null): string {
   if (level && (BAND_LEVELS as readonly string[]).includes(level)) return BAND_LABEL[level as BandLevel];
@@ -89,7 +102,7 @@ export function formatTrainingKg(weightKg: number): string {
 
 export function formatTrainingLoad(set: Pick<TrainingSet, 'weightKg' | 'bandLevel'>): string {
   if (set.weightKg != null) return `${formatTrainingKg(set.weightKg)} kg`;
-  return `弹力带 ${bandLabel(set.bandLevel)}`;
+  return tr(`弹力带 ${bandLabel(set.bandLevel)}`, `Band ${bandLabelEn(set.bandLevel)}`);
 }
 
 export function trainingSetsOnDay(sets: readonly TrainingSet[], localDay: string): TrainingSet[] {
@@ -112,7 +125,7 @@ export function trainingDaySummary(sets: readonly Pick<TrainingSet, 'exercise'>[
     }
     counts.set(set.exercise, (counts.get(set.exercise) ?? 0) + 1);
   }
-  return order.map((name) => `${name} ${counts.get(name)} 组`).join(' · ');
+  return order.map((name) => tr(`${name} ${counts.get(name)} 组`, `${name} ${counts.get(name)} ${counts.get(name) === 1 ? 'set' : 'sets'}`)).join(' · ');
 }
 
 /** Shown when the person has no training history yet. */

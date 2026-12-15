@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import { formatMonthDay } from './local-day';
 
 export const STUDY_MINUTE_CHOICES = [15, 30, 45, 60] as const;
@@ -72,7 +73,7 @@ export function studyDaySummary(records: readonly Pick<StudyRecord, 'topic' | 'd
     }
     totals.set(record.topic, (totals.get(record.topic) ?? 0) + record.durationMinutes);
   }
-  return order.map((topic) => `${topic} ${totals.get(topic)} 分钟`).join(' · ');
+  return order.map((topic) => tr(`${topic} ${totals.get(topic)} 分钟`, `${topic} ${totals.get(topic)} min`)).join(' · ');
 }
 
 export function recentTopicNames(rows: readonly RecentTopicRow[], limit = 6): string[] {
@@ -98,5 +99,6 @@ export function studySaveToast(topic: string, minutes: number, localDay: string)
 }
 
 export function studyDetail(record: Pick<StudyRecord, 'durationMinutes' | 'note'>): string {
-  return record.note ? `${record.durationMinutes} 分钟 · ${record.note}` : `${record.durationMinutes} 分钟`;
+  const minutes = tr(`${record.durationMinutes} 分钟`, `${record.durationMinutes} min`);
+  return record.note ? `${minutes} · ${record.note}` : minutes;
 }

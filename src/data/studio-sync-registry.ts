@@ -1,4 +1,4 @@
-import { registerSignOutCleanup, registerSignOutPending } from './auth';
+import type { SignOutPendingSource } from './auth';
 import {
   applyRemoteBookkeepingState,
   readBookkeepingState,
@@ -78,15 +78,24 @@ export function ensureStudioSyncRegistered(): void {
     applyHabits: applyRemoteDailyHabits,
     resetHabits: resetDailyHabits,
   });
-  // Sign-out pushes the outbox first and refuses to clear it silently (see leaveDeviceSession).
-  registerSignOutPending({
-    pendingCount: countStudioOutboxOps,
-    flush: async (userId, signal) => {
-      await flushStudioOutbox(userId, signal);
-    },
-    settle: settleStudioOutbox,
-    discard: discardStudioOutbox,
-    subscribe: subscribeStudioSyncStatus,
-  });
-  registerSignOutCleanup((userId) => clearStudioOnSignOut(userId));
 }
+
+/**
+ * What sign-out needs from Studio (see leaveDeviceSession). It is registered with auth.ts by the small
+ * first-screen hook (studio-sign-out-hook.ts), which loads this through the Studio chunk, so the duties
+ * exist even before the chunk has finished downloading. Nothing registers it from in here.
+ */
+export type StudioSignOutImpl = Required<SignOutPendingSource> & {
+  clear: (userId: string | null) => Promise<void>;
+};
+
+export const studioSignOut: StudioSignOutImpl = {
+  pendingCount: countStudioOutboxOps,
+  flush: async (userId, signal) => {
+    await flushStudioOutbox(userId, signal);
+  },
+  settle: settleStudioOutbox,
+  discard: discardStudioOutbox,
+  subscribe: subscribeStudioSyncStatus,
+  clear: (userId) => clearStudioOnSignOut(userId),
+};

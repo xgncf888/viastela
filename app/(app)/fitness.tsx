@@ -1,10 +1,10 @@
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 
+import { lazyStudio } from '@/features/shell/lazy-studio';
+import { StudioPageFrame } from '@/features/shell/StudioPageFrame';
 import { Screen } from '@/ui/Screen';
 
-const LazyFitnessScreen = lazy(() =>
-  import('@/features/fitness/FitnessScreen').then((mod) => ({ default: mod.FitnessScreen })),
-);
+const LazyFitnessScreen = lazyStudio((mod) => mod.FitnessScreen, { frame: StudioPageFrame });
 
 export default function FitnessRoute() {
   return (

@@ -12,10 +12,11 @@ import {
   type PersistedStoreListener,
 } from './persisted-store';
 import { enqueueStudioMutation, isApplyingRemoteStudioPatch } from './studio-sync';
+import { STUDIO_STORE_KEYS } from './studio-storage-keys';
 
-const BLOCKS_KEY = 'viastela.timeblocks.v1';
-const GOALS_KEY = 'viastela.mastery_goals.v1';
-const TIMER_KEY = 'viastela.active_timer.v1';
+const BLOCKS_KEY = STUDIO_STORE_KEYS.timeBlocks;
+const GOALS_KEY = STUDIO_STORE_KEYS.masteryGoals;
+const TIMER_KEY = STUDIO_STORE_KEYS.activeTimer;
 
 const timeBlockBus = createPersistedStoreBus();
 
