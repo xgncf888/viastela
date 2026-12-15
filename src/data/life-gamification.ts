@@ -7,6 +7,7 @@ import {
   type TimeCapsuleItem,
 } from '@/core/life-gamification';
 
+import { newClientId } from './client-id';
 import { createPersistedStore, createPersistedStoreBus, type PersistedStoreListener } from './persisted-store';
 import { enqueueCurrentSettingsMutation, isApplyingRemoteStudioPatch } from './studio-sync';
 import { STUDIO_STORE_KEYS } from './studio-storage-keys';
@@ -347,7 +348,7 @@ export function addTimeCapsule(input: {
     return readTimeCapsules();
   }
   const item: TimeCapsuleItem = {
-    id: `cap-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    id: newClientId('cap'),
     title: cleanTitle,
     recipientLabel: input.recipientLabel?.trim() || '写给未来的自己',
     message: cleanMsg,
