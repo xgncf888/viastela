@@ -986,8 +986,16 @@ export async function discardStudioOutbox(userId: string | null): Promise<void> 
 
 /**
  * Unsynced Studio ops that sign-out would drop: that user's queue. With `null` (no live session) it is 0,
- * because that sign-out drops no queue.
+ * because that sign-out drops no queue. With a user id the queue is read strictly: one that cannot be read
+ * (storage throws, broken JSON, valid JSON that is not a list) throws instead of counting 0, so the sign-out
+ * hook counts it as 1 and marks the number unknown. (readStudioOutbox stays lenient for the push path.)
  */
 export async function countStudioOutboxOps(userId: string | null): Promise<number> {
-  return userId ? (await readStudioOutbox(userId)).length : 0;
+  if (!userId) return 0;
+  let raw: string | null = null;
+  if (typeof localStorage !== 'undefined') raw = localStorage.getItem(outboxKey(userId));
+  if (raw === null) raw = await (await localStore()).getItem(outboxKey(userId));
+  const items: unknown = raw === null ? [] : JSON.parse(raw);
+  if (!Array.isArray(items)) throw new TypeError('unreadable Studio outbox');
+  return items.filter((item) => typeof (item as { kind?: unknown } | null)?.kind === 'string').length;
 }

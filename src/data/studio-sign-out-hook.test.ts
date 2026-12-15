@@ -219,6 +219,61 @@ describe('Studio sign-out hook (chunk not loaded)', () => {
     expect(isStudioPendingUnknown()).toBe(true);
   });
 
+  describe('real Studio chunk loaded: an outbox that cannot be read is unknown, never 0 (only with a user id)', () => {
+    /** A device store that is there but cannot be read at all. */
+    function unreadableStore(): LocalStore {
+      return {
+        getItem: async () => {
+          throw new Error('storage read failed');
+        },
+        setItem: async () => undefined,
+        removeItem: async () => undefined,
+        getAllKeys: async () => {
+          throw new Error('storage read failed');
+        },
+      };
+    }
+
+    test('a single queue that cannot be read (broken JSON), user id: counts 1 and is flagged unknown', async () => {
+      setStudioSignOutLoaderForTests(async () => studioSignOut);
+      await seedStudioData('{not json');
+      await Promise.resolve();
+
+      await expect(countSignOutPending('user-alpha')).resolves.toBe(1);
+      expect(isStudioPendingUnknown()).toBe(true);
+      expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe('{not json');
+    });
+
+    test('a single queue that cannot be read (broken JSON), no user id: stays 0, not flagged, nothing deleted', async () => {
+      setStudioSignOutLoaderForTests(async () => studioSignOut);
+      await seedStudioData('{not json');
+      await Promise.resolve();
+
+      await expect(countSignOutPending(null)).resolves.toBe(0);
+      expect(isStudioPendingUnknown()).toBe(false);
+      expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe('{not json');
+      expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-beta')).toBe(OPS);
+    });
+
+    test('the whole store cannot be read, user id: counts 1 and is flagged unknown', async () => {
+      setStudioSignOutLoaderForTests(async () => studioSignOut);
+      await Promise.resolve();
+      setLocalStoreForTests(unreadableStore());
+
+      await expect(countSignOutPending('user-alpha')).resolves.toBe(1);
+      expect(isStudioPendingUnknown()).toBe(true);
+    });
+
+    test('the whole store cannot be read, no user id: stays 0, not flagged', async () => {
+      setStudioSignOutLoaderForTests(async () => studioSignOut);
+      await Promise.resolve();
+      setLocalStoreForTests(unreadableStore());
+
+      await expect(countSignOutPending(null)).resolves.toBe(0);
+      expect(isStudioPendingUnknown()).toBe(false);
+    });
+  });
+
   test('no user id (expired session), chunk not loaded: no outbox is counted or deleted, the fixed keys still go', async () => {
     await seedStudioData();
     const authSignOut = jest.fn(async () => undefined);
