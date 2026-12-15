@@ -1,3 +1,4 @@
+import { newClientId } from '@/core/client-id';
 import {
   DEFAULT_PLEDGE_VAULT,
   DEFAULT_SANCTUARY_STAGE_STATE,
@@ -347,7 +348,7 @@ export function addTimeCapsule(input: {
     return readTimeCapsules();
   }
   const item: TimeCapsuleItem = {
-    id: `cap-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    id: newClientId('cap'),
     title: cleanTitle,
     recipientLabel: input.recipientLabel?.trim() || '写给未来的自己',
     message: cleanMsg,
