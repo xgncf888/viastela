@@ -99,7 +99,7 @@ test('production save with no session stays unsaved until retry after login', as
   expect(await record.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe(ACCENT);
 
   await relogin.click();
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/login\?reason=expired$/);
   await page.getByRole('button', { name: '使用 Google 登录' }).click();
   await expect(page.getByRole('heading', { name: '还有 3 条记录没保存' })).toBeVisible();
   await expect(
@@ -242,7 +242,7 @@ test('same-account OAuth return reloads and drops the unsaved row without writin
   expect(writes).toEqual([]);
 
   await page.getByRole('button', { name: '重新登录', exact: true }).click();
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/login\?reason=expired$/);
   await page.getByRole('button', { name: '使用 Google 登录' }).click();
   await expect(page.getByRole('heading', { name: '还有 1 条记录没保存' })).toBeVisible();
   expect(authorizeCalls).toBe(0);

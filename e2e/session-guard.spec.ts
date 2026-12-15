@@ -115,14 +115,16 @@ test('after 重新登录, a token refresh of the old session keeps /login and do
   await expect(page.getByText('登录已过期，记录还没保存')).toBeVisible();
 
   await page.getByRole('button', { name: '重新登录', exact: true }).click();
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/login\?reason=expired$/);
+  await expect(page.getByText('登录已过期，请重新登录。', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '‹ 返回', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '使用 Google 登录' })).toBeVisible();
 
   // The old in-memory session is re-emitted (refresh / focus re-check): stay on /login.
   await broadcastAuthEvent(page, 'TOKEN_REFRESHED', authSession());
   await broadcastAuthEvent(page, 'SIGNED_IN', authSession());
   await page.waitForTimeout(800);
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/login\?reason=expired$/);
   await expect(page.getByRole('button', { name: '使用 Google 登录' })).toBeVisible();
   expect(writes).toEqual([]);
 

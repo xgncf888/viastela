@@ -1,5 +1,8 @@
-import { Tabs } from 'expo-router';
+import { useEffect } from 'react';
+import { Platform } from 'react-native';
+import { router, Tabs, usePathname } from 'expo-router';
 
+import { LOGIN_RETURN_KEY } from '@/core/login-back';
 import { ensureStudioSignOutHookRegistered } from '@/data/studio-sign-out-hook';
 import { AppShell } from '@/features/shell/AppShell';
 import { tabNavigator } from '@/features/shell/tab-navigator';
@@ -11,6 +14,19 @@ ensureStudioSignOutHookRegistered();
 
 export default function AppLayout() {
   const { color } = useTheme();
+  const pathname = usePathname();
+  // Signed in again after an expired session: go back to the page the person was on (a web OAuth round trip
+  // reloads at /). The path is validated on read and used once. Only a visit that remembered one loads this code.
+  useEffect(() => {
+    if (Platform.OS === 'web' && !sessionStorage.getItem(LOGIN_RETURN_KEY)) return;
+    void import('@/features/auth/LoginReturnUi')
+      .then((ui) => {
+        const next = ui.takeReturnPath();
+        if (next && next.split(/[?#]/)[0] !== pathname) router.replace(next);
+      })
+      .catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on entering the signed-in layout
+  }, []);
   return (
     <AppShell>
       <Tabs

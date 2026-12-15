@@ -95,7 +95,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Session state is left alone: the root guard sends the person to /login while this is set.
       reauthRequestedRef.current = true;
       setReauthRequested(true);
-      router.push('/login');
+      // An expired session, not a chosen 退出登录: /login says so (the notice) and offers no 「返回」.
+      router.push('/login?reason=expired');
     };
   }, []);
 

@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { router } from 'expo-router';
-import { Platform } from 'react-native';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import { Platform, StyleSheet, View } from 'react-native';
 
 import { brand } from '@/config/brand';
-import { isSupabaseConfigured, readStoredSupabaseDraft } from '@/config/env';
+import { isSupabaseConfigured } from '@/config/env';
 import {
   OTP_RESEND_SECONDS,
   classifyOtpFailure,
@@ -20,11 +20,9 @@ import {
   type OtpFailureDecision,
 } from '@/core/email-otp';
 import { OAUTH_UNSAVED_BODY, OAUTH_UNSAVED_CANCEL, OAUTH_UNSAVED_PROCEED, unsavedOAuthTitle, unsavedRecordCount } from '@/core/unsaved-login-copy';
+import { isExpiredReason, shouldShowLoginBack } from '@/core/login-back';
 import { showProviderSignIn } from '@/core/provider-sign-in';
-import { validateSupabaseConfig } from '@/core/supabase-config';
 import {
-  applyCustomSupabaseConfig,
-  enterLocalMode,
   requestEmailOtp,
   signInWithProvider,
   verifyEmailOtp,
@@ -40,10 +38,19 @@ import { Callout, LabeledDivider, ScreenHeader, Stack } from '@/ui/layout';
 import { Screen } from '@/ui/Screen';
 import { Text } from '@/ui/Text';
 import { TextField } from '@/ui/TextField';
-import { showToast } from '@/ui/toast';
+import { theme } from '@/ui/theme';
 import { useOptionalStudy } from '@/features/study/StudyProvider';
 import { useOptionalTraining } from '@/features/training/TrainingProvider';
 import { useOptionalWeight } from '@/features/weight/WeightProvider';
+
+// Dev-only extras (local mode, custom Supabase). Not required in production, so they stay out of the /login bundle.
+const LoginDevExtras = __DEV__
+  ? // eslint-disable-next-line @typescript-eslint/no-require-imports -- a dead branch in production exports
+    (require('./LoginDevExtras') as typeof import('./LoginDevExtras')).LoginDevExtras
+  : null;
+
+// Only visits that need them download these (expired session, a return path, somewhere to go back to).
+const LoginReturnUi = lazy(() => import('@/features/auth/LoginReturnUi'));
 
 const savedEmailKey = 'login-email';
 const notConfiguredMessage = '尚未配置 Supabase';
@@ -71,6 +78,9 @@ function providerFailureMessage(error: unknown): string {
 }
 
 export function LoginScreen() {
+  const { reason, next } = useLocalSearchParams<{ reason?: string; next?: string }>();
+  const expired = isExpiredReason(reason);
+  const showBack = shouldShowLoginBack({ expired, canGoBack: router.canGoBack() });
   const configured = isSupabaseConfigured();
   const showProviders = showProviderSignIn(Platform.OS);
   const [phase, setPhase] = useState<'email' | 'code'>('email');
@@ -85,20 +95,6 @@ export function LoginScreen() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [action, setAction] = useState<'send' | 'verify' | null>(null);
   const [provider, setProvider] = useState<OAuthProvider | null>(null);
-  const storedSupabase = __DEV__ ? readStoredSupabaseDraft() : { url: '', anonKey: '' };
-  const storedVerdict =
-    storedSupabase.url || storedSupabase.anonKey
-      ? validateSupabaseConfig(storedSupabase.url, storedSupabase.anonKey)
-      : null;
-  const [showCloudConfig, setShowCloudConfig] = useState(false);
-  const [customUrl, setCustomUrl] = useState(storedSupabase.url);
-  const [customKey, setCustomKey] = useState(storedSupabase.anonKey);
-  const [urlError, setUrlError] = useState<string | null>(
-    storedVerdict && !storedVerdict.ok ? storedVerdict.urlError : null,
-  );
-  const [keyError, setKeyError] = useState<string | null>(
-    storedVerdict && !storedVerdict.ok ? storedVerdict.keyError : null,
-  );
   const [pendingProvider, setPendingProvider] = useState<OAuthProvider | null>(null);
   const weight = useOptionalWeight();
   const training = useOptionalTraining();
@@ -256,39 +252,21 @@ export function LoginScreen() {
     }
   }
 
-  function onEnterLocalOnly() {
-    enterLocalMode();
-    router.replace('/');
-  }
-
-  function onSaveCloudConfig() {
-    const verdict = validateSupabaseConfig(customUrl, customKey);
-    if (!verdict.ok) {
-      setUrlError(verdict.urlError);
-      setKeyError(verdict.keyError);
-      return;
-    }
-    const saved = applyCustomSupabaseConfig(verdict.url, verdict.anonKey);
-    if (!saved) {
-      setUrlError('只接受 https 地址');
-      setKeyError('只接受 sb_publishable_ 或 anon 公钥');
-      return;
-    }
-    setUrlError(null);
-    setKeyError(null);
-    setShowCloudConfig(false);
-    showToast({ text: '已保存云端 Supabase 配置' });
-  }
-
   return (
     <Screen keyboard edges={['top', 'right', 'bottom', 'left']}>
       <Content align="center" gap="md" measure="auth">
+        {showBack ? <View style={styles.backSpacer} /> : null}
         <ScreenHeader
           kicker="生活记录"
           title={phase === 'code' ? otpSentTitle : brand.displayName}
           trailing={<BrandMark />}
           detail={phase === 'email' ? '用邮箱登录。我们发送 6 位验证码，不使用密码。' : undefined}
         />
+        {expired ? (
+          <Suspense fallback={null}>
+            <LoginReturnUi notice />
+          </Suspense>
+        ) : null}
         {!configured ? (
           <Card>
             <Text variant="body">
@@ -392,45 +370,7 @@ export function LoginScreen() {
             </Stack>
           )}
         </Card>
-        {__DEV__ ? (
-          <Stack gap="sm">
-            <Button label="先不登录，直接用" variant="ghost" onPress={onEnterLocalOnly} />
-            <Text variant="muted">数据只存在这台设备上，不会同步。清除浏览器数据或卸载后无法恢复。</Text>
-            <Button
-              label={showCloudConfig ? '收起云端连接配置' : '配置云端 Supabase 地址与 Key'}
-              variant="ghost"
-              onPress={() => setShowCloudConfig((prev) => !prev)}
-            />
-            {showCloudConfig ? (
-              <Stack gap="sm">
-                <TextField
-                  label="SUPABASE URL"
-                  value={customUrl}
-                  onChangeText={(next) => {
-                    setCustomUrl(next);
-                    setUrlError(null);
-                  }}
-                  placeholder="https://your-project.supabase.co"
-                  autoCapitalize="none"
-                  error={urlError}
-                />
-                <TextField
-                  label="SUPABASE ANON KEY"
-                  value={customKey}
-                  onChangeText={(next) => {
-                    setCustomKey(next);
-                    setKeyError(null);
-                  }}
-                  placeholder="sb_publishable_…"
-                  autoCapitalize="none"
-                  secureTextEntry
-                  error={keyError}
-                />
-                <Button label="保存云端配置" variant="secondary" fill onPress={onSaveCloudConfig} />
-              </Stack>
-            ) : null}
-          </Stack>
-        ) : null}
+        {LoginDevExtras ? <LoginDevExtras /> : null}
         <Button label="隐私政策" variant="ghost" fill onPress={() => router.push('/privacy')} />
         <Dialog
           visible={pendingProvider !== null}
@@ -451,6 +391,16 @@ export function LoginScreen() {
           <Button label={OAUTH_UNSAVED_CANCEL} variant="secondary" onPress={() => setPendingProvider(null)} />
         </Dialog>
       </Content>
+      {showBack || typeof next === 'string' ? (
+        // After the form in the DOM, so Tab reaches it last (the 「返回」 button is placed top-left).
+        <Suspense fallback={null}>
+          <LoginReturnUi back={showBack} next={typeof next === 'string' ? next : undefined} />
+        </Suspense>
+      ) : null}
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  backSpacer: { height: theme.layout.control - theme.space.md },
+});

@@ -112,11 +112,16 @@ export function TodayScreen() {
     ? t(`${formatMonthDay(accounting)}的学习`, `${formatMonthDay(accounting)} study`)
     : t('今天的学习', "Today's study");
   const allLogged = visibleToday.length > 0 && trainingToday.length > 0 && studyToday.length > 0;
+  // The expired banner lives on Today, so Today is where signing in again returns to.
+  const signInAgain = () => {
+    void import('@/features/auth/LoginReturnUi').then((ui) => ui.rememberReturnPath('/')).catch(() => undefined);
+    requestLogin();
+  };
   const expiredBanner =
     needsReauth && unsavedRecordCount([failedIds, training.failedIds, study.failedIds]) > 0 ? (
       <Banner
         message={t(SESSION_EXPIRED_BANNER, 'Your sign-in expired. These records are not saved yet')}
-        action={<Button label={t(SESSION_EXPIRED_ACTION, 'Sign in again')} variant="secondary" onPress={requestLogin} />}
+        action={<Button label={t(SESSION_EXPIRED_ACTION, 'Sign in again')} variant="secondary" onPress={signInAgain} />}
       />
     ) : null;
   const loggedCount =

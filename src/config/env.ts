@@ -1,4 +1,8 @@
-import { validateSupabaseConfig } from '@/core/supabase-config';
+// Dev-only: require()d inside if (__DEV__) so a production export carries no copy of the validator.
+function validateDevConfig(url: string, anonKey: string) {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- inside a dead branch in production exports
+  return (require('@/core/supabase-config') as typeof import('@/core/supabase-config')).validateSupabaseConfig(url, anonKey);
+}
 
 function readCustomEnv(key: string): string | null {
   if (!__DEV__) return null;
@@ -25,23 +29,28 @@ export function readStoredSupabaseDraft(): { url: string; anonKey: string } {
  * and are not deleted.
  */
 export function readCustomSupabaseConfig(): { url: string; anonKey: string } | null {
-  if (!__DEV__) return null;
-  const url = readCustomEnv('viastela.custom_supabase_url');
-  const anonKey = readCustomEnv('viastela.custom_supabase_anon_key');
-  if (!url || !anonKey) return null;
-  const verdict = validateSupabaseConfig(url, anonKey);
-  if (!verdict.ok) return null;
-  return { url: verdict.url, anonKey: verdict.anonKey };
+  if (__DEV__) {
+    const url = readCustomEnv('viastela.custom_supabase_url');
+    const anonKey = readCustomEnv('viastela.custom_supabase_anon_key');
+    if (url && anonKey) {
+      const verdict = validateDevConfig(url, anonKey);
+      if (verdict.ok) return { url: verdict.url, anonKey: verdict.anonKey };
+    }
+  }
+  return null;
 }
 
 /** Persists a validated dev override. Invalid input is left untouched. */
 export function saveCustomSupabaseEnv(url: string, anonKey: string): boolean {
-  if (!__DEV__ || typeof localStorage === 'undefined') return false;
-  const verdict = validateSupabaseConfig(url, anonKey);
-  if (!verdict.ok) return false;
-  localStorage.setItem('viastela.custom_supabase_url', verdict.url);
-  localStorage.setItem('viastela.custom_supabase_anon_key', verdict.anonKey);
-  return true;
+  if (__DEV__ && typeof localStorage !== 'undefined') {
+    const verdict = validateDevConfig(url, anonKey);
+    if (verdict.ok) {
+      localStorage.setItem('viastela.custom_supabase_url', verdict.url);
+      localStorage.setItem('viastela.custom_supabase_anon_key', verdict.anonKey);
+      return true;
+    }
+  }
+  return false;
 }
 
 export function isPlaceholderLocalSupabaseUrl(): boolean {
