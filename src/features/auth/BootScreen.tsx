@@ -52,7 +52,7 @@ function BootOrbitRing({ trackColor, arcColor }: { trackColor: string; arcColor:
     );
   }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { default: Svg, Circle } = require('react-native-svg') as typeof import('react-native-svg');
+  const { default: Svg, Circle } = require('@/ui/native-svg') as typeof import('@/ui/native-svg');
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: ORBIT_SIZE, height: ORBIT_SIZE }}>
       <Svg width={ORBIT_SIZE} height={ORBIT_SIZE} viewBox={viewBox}>
