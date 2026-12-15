@@ -83,18 +83,48 @@ export function coalesceStudioOutboxOp(
   return [...filtered, next];
 }
 
-export function parseStudioOutboxJson(raw: string | null | undefined): StudioOutboxOp[] {
-  if (!raw) return [];
+/**
+ * The one definition of a recognized Studio outbox entry: an object with a string `kind`. Everything else in a
+ * stored list is "unrecognized" (data on the device that this version cannot interpret). The push reader, the
+ * write-backs and the sign-out count (classifyStudioOutboxItems) all use this, so they cannot drift apart.
+ */
+export function isStudioOutboxOp(item: unknown): item is StudioOutboxOp {
+  return Boolean(item && typeof item === 'object' && typeof (item as { kind?: unknown }).kind === 'string');
+}
+
+/** Splits a stored list into the ops that can be pushed and the unrecognized entries, each in its original order. */
+export function splitStudioOutboxItems(items: readonly unknown[]): { ops: StudioOutboxOp[]; unrecognized: unknown[] } {
+  const ops: StudioOutboxOp[] = [];
+  const unrecognized: unknown[] = [];
+  for (const item of items) {
+    if (isStudioOutboxOp(item)) ops.push(item);
+    else unrecognized.push(item);
+  }
+  return { ops, unrecognized };
+}
+
+/**
+ * The list to store: the unrecognized entries as one block at the front, in their original relative order and
+ * unchanged (the same parsed values), then the ops. An empty result means the key may be removed.
+ */
+export function mergeStudioOutboxItems(unrecognized: readonly unknown[], ops: readonly StudioOutboxOp[]): unknown[] {
+  return [...unrecognized, ...ops];
+}
+
+/** Lenient reader for the push path: empty, malformed or non-list input gives nothing on either side. */
+export function parseStudioOutboxSplit(raw: string | null | undefined): { ops: StudioOutboxOp[]; unrecognized: unknown[] } {
+  if (!raw) return { ops: [], unrecognized: [] };
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is StudioOutboxOp =>
-        Boolean(item && typeof item === 'object' && typeof (item as { kind?: unknown }).kind === 'string'),
-    );
+    if (!Array.isArray(parsed)) return { ops: [], unrecognized: [] };
+    return splitStudioOutboxItems(parsed);
   } catch {
-    return [];
+    return { ops: [], unrecognized: [] };
   }
+}
+
+export function parseStudioOutboxJson(raw: string | null | undefined): StudioOutboxOp[] {
+  return parseStudioOutboxSplit(raw).ops;
 }
 
 /**

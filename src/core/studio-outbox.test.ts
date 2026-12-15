@@ -13,8 +13,12 @@ import {
 } from './life-gamification';
 import {
   coalesceStudioOutboxOp,
+  isStudioOutboxOp,
+  mergeStudioOutboxItems,
   overlayOutboxItems,
   parseStudioOutboxJson,
+  parseStudioOutboxSplit,
+  splitStudioOutboxItems,
   type StudioLedgerSettingsPayload,
   type StudioOutboxOp,
 } from './studio-outbox';
@@ -130,5 +134,24 @@ describe('studio-outbox pure operations', () => {
       { missingKind: true },
     ]);
     expect(parseStudioOutboxJson(valid)).toEqual([{ kind: 'delete_tx', id: 'tx-9' }]);
+  });
+
+  test('one definition of "recognized": split, merge and the lenient reader agree, and the sign-out classifier uses it', () => {
+    const del = { kind: 'delete_tx', id: 'tx-9' };
+    const ups = { kind: 'delete_block', id: 'b-1' };
+    const items: unknown[] = [{ id: 'x' }, del, null, { kind: 5 }, ups, 42, 'text', []];
+
+    expect(items.map(isStudioOutboxOp)).toEqual([false, true, false, false, true, false, false, false]);
+    const { ops, unrecognized } = splitStudioOutboxItems(items);
+    expect(ops).toEqual([del, ups]);
+    expect(unrecognized).toEqual([{ id: 'x' }, null, { kind: 5 }, 42, 'text', []]);
+    // Merged: the unrecognized block first, in their order, then the ops.
+    expect(mergeStudioOutboxItems(unrecognized, ops)).toEqual([...unrecognized, del, ups]);
+    expect(mergeStudioOutboxItems([], [])).toEqual([]);
+    expect(parseStudioOutboxSplit(JSON.stringify(items))).toEqual({ ops, unrecognized });
+    expect(parseStudioOutboxJson(JSON.stringify(items))).toEqual(ops);
+    expect(parseStudioOutboxSplit('{bad json')).toEqual({ ops: [], unrecognized: [] });
+    expect(parseStudioOutboxSplit('{"not":"an-array"}')).toEqual({ ops: [], unrecognized: [] });
+    expect(parseStudioOutboxSplit(null)).toEqual({ ops: [], unrecognized: [] });
   });
 });

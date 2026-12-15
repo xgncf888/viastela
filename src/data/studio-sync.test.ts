@@ -52,6 +52,8 @@ let activeSession: { userId: string; email: string } | null = {
 
 /** Every write request that actually left the client (a fetch with an already-aborted signal never does). */
 const sentWrites: { table: string; at: number }[] = [];
+/** The payload of every upsert that left the client, to prove what was (not) in a request. */
+const sentPayloads: unknown[] = [];
 let writeClock = 0;
 
 const ABORTED = { error: { code: '', message: 'AbortError: signal is aborted without reason' } };
@@ -74,6 +76,7 @@ function createMockTableApi(table: string) {
         if (signal?.aborted) return ABORTED;
         writeClock += 1;
         sentWrites.push({ table, at: writeClock });
+        sentPayloads.push(payload);
         if (upsertGate) await Promise.race([upsertGate, abortedPromise(signal)]);
         if (signal?.aborted) return ABORTED;
         if (networkOffline) {
@@ -192,6 +195,7 @@ describe('studio-sync bidirectional cloud sync & offline outbox', () => {
     networkOffline = false;
     upsertGate = null;
     sentWrites.length = 0;
+    sentPayloads.length = 0;
     activeSession = { userId: 'user-alpha', email: 'alpha@example.com' };
     for (const key of Object.keys(cloudTables)) {
       cloudTables[key] = [];
@@ -479,78 +483,176 @@ describe('studio-sync bidirectional cloud sync & offline outbox', () => {
     expect(await readStudioOutbox('user-alpha')).toEqual([]);
   });
 
-  describe('entries without a string kind: the push path is unchanged, only the sign-out count treats them as unknown', () => {
-    const KINDLESS = { id: 'no-kind' };
+  describe('entries without a string kind (unrecognized): every site of the push path keeps them in the same key, never pushes them, never counts them as synced', () => {
+    const KEY = STUDIO_OUTBOX_PREFIX + 'user-alpha';
+    /** Odd on purpose: objects without a string kind, a wrong-typed kind, nesting, and non-objects. */
+    const UNKNOWNS: unknown[] = [
+      { id: 'no-kind', note: 'UNKNOWN-MARKER-7' },
+      { kind: 5, nested: { list: [1, { deep: null }, 'x'] } },
+      null,
+      42,
+      'plain text',
+      [],
+    ];
 
-    /** Queues real ops offline, then writes the same queue back with kind-less entries around them. */
+    /** Queues real ops offline, then rewrites the stored queue with the unrecognized entries interleaved among them. */
     async function seedMixed(): Promise<{ valid: unknown[]; mixedRaw: string }> {
       await queueOffline(['混合一', '混合二']);
-      const valid = JSON.parse(localStorage.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha') ?? '[]') as unknown[];
+      const valid = JSON.parse(localStorage.getItem(KEY) ?? '[]') as unknown[];
       expect(valid.length).toBeGreaterThanOrEqual(2);
-      const mixedRaw = JSON.stringify([KINDLESS, ...valid, { kind: 5 }]);
-      localStorage.setItem(STUDIO_OUTBOX_PREFIX + 'user-alpha', mixedRaw);
+      // [U0, v0, U1, U2, v1, ...rest of the valid ones, U3, U4, U5]: not a block, so the move to the front is real.
+      const mixed = [UNKNOWNS[0], valid[0], UNKNOWNS[1], UNKNOWNS[2], valid[1], ...valid.slice(2), UNKNOWNS[3], UNKNOWNS[4], UNKNOWNS[5]];
+      const mixedRaw = JSON.stringify(mixed);
+      localStorage.setItem(KEY, mixedRaw);
       return { valid, mixedRaw };
     }
 
-    test('readStudioOutbox (push reader) skips kind-less entries, returns the valid ones, and writes nothing', async () => {
+    const stored = (): unknown => JSON.parse(localStorage.getItem(KEY) ?? 'null');
+    const asyncStored = async (): Promise<string | null> => (await (await import('./local-store')).localStore()).getItem(KEY);
+
+    test('readStudioOutbox (the ops the push sends) returns the recognized ones only and writes nothing', async () => {
       const { valid, mixedRaw } = await seedMixed();
 
       expect(await readStudioOutbox('user-alpha')).toEqual(valid);
-      expect(localStorage.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(mixedRaw);
+      expect(localStorage.getItem(KEY)).toBe(mixedRaw);
     });
 
-    test('a queue of only kind-less entries: the push reads it as empty, sends nothing and leaves the stored queue alone', async () => {
-      const raw = JSON.stringify([KINDLESS, { kind: 5 }, null]);
-      localStorage.setItem(STUDIO_OUTBOX_PREFIX + 'user-alpha', raw);
+    test('a queue of only unrecognized entries: no request is sent and the stored queue is untouched', async () => {
+      const raw = JSON.stringify(UNKNOWNS);
+      localStorage.setItem(KEY, raw);
       sentWrites.length = 0;
 
-      expect(await readStudioOutbox('user-alpha')).toEqual([]);
       await expect(flushStudioOutbox('user-alpha')).resolves.toEqual([]);
 
       expect(sentWrites).toHaveLength(0);
-      expect(localStorage.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(raw);
+      expect(sentPayloads).toHaveLength(0);
+      expect(localStorage.getItem(KEY)).toBe(raw);
     });
 
-    test('a push that fails (offline) keeps the valid ops queued; the write-back holds the valid ops only (as before this change)', async () => {
+    test('a push that fails (offline) writes back the unrecognized entries as a block at the front, unchanged, then the valid ops', async () => {
       const { valid } = await seedMixed();
       networkOffline = true;
 
       const remaining = await flushStudioOutbox('user-alpha');
 
+      // The return value and the status are about ops only: nothing unrecognized is "remaining to push" or "synced".
       expect(remaining).toEqual(valid);
-      expect(localStorage.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(JSON.stringify(valid));
+      expect(localStorage.getItem(KEY)).toBe(JSON.stringify([...UNKNOWNS, ...valid]));
+      expect(await asyncStored()).toBe(JSON.stringify([...UNKNOWNS, ...valid]));
+      expect(JSON.stringify(sentPayloads)).not.toContain('UNKNOWN-MARKER-7');
     });
 
-    test('a push that succeeds sends the valid ops and empties the key (as before this change)', async () => {
-      await seedMixed();
+    test('a push that succeeds with unrecognized entries left writes back only them and keeps the key', async () => {
+      const { valid } = await seedMixed();
       networkOffline = false;
       sentWrites.length = 0;
 
       await expect(flushStudioOutbox('user-alpha')).resolves.toEqual([]);
 
-      expect(sentWrites.length).toBeGreaterThanOrEqual(2);
-      expect(localStorage.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBeNull();
+      expect(sentWrites).toHaveLength(valid.length);
+      expect(localStorage.getItem(KEY)).toBe(JSON.stringify(UNKNOWNS));
+      expect(await asyncStored()).toBe(JSON.stringify(UNKNOWNS));
     });
 
-    test('countStudioOutboxOps: valid ops keep their count, kind-less ones add 1 and flag unknown; null user id is 0; it writes nothing', async () => {
+    test('unrecognized entries are never in a request payload, and not counted as pushed', async () => {
+      const { valid } = await seedMixed();
+      networkOffline = false;
+      sentWrites.length = 0;
+      sentPayloads.length = 0;
+
+      await flushStudioOutbox('user-alpha');
+
+      expect(sentPayloads).toHaveLength(valid.length);
+      const sent = JSON.stringify(sentPayloads);
+      expect(sent).not.toContain('UNKNOWN-MARKER-7');
+      expect(sent).not.toContain('plain text');
+      expect(sent).not.toContain('"deep"');
+    });
+
+    test('a push that succeeds with only valid ops removes the key (the queue is truly empty)', async () => {
+      await queueOffline(['只有有效的']);
+      networkOffline = false;
+
+      await expect(flushStudioOutbox('user-alpha')).resolves.toEqual([]);
+
+      expect(localStorage.getItem(KEY)).toBeNull();
+      expect(await asyncStored()).toBeNull();
+    });
+
+    test('enqueue (a new edit made offline) keeps the unrecognized entries unchanged at the front', async () => {
+      const { valid } = await seedMixed();
+      networkOffline = true;
+
+      addLedgerTransaction({
+        kind: 'expense',
+        amountCny: 3,
+        categoryId: 'coffee',
+        accountId: 'wechat',
+        note: '新增一笔',
+        localDay: '2026-12-06',
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await waitForPendingStudioSync();
+
+      const after = stored() as unknown[];
+      expect(after.slice(0, UNKNOWNS.length)).toEqual(UNKNOWNS);
+      expect(JSON.stringify(after.slice(0, UNKNOWNS.length))).toBe(JSON.stringify(UNKNOWNS));
+      expect(after.slice(UNKNOWNS.length)).toEqual([...valid, expect.objectContaining({ kind: 'upsert_tx' })]);
+    });
+
+    test('enqueue while online pushes the valid ops plus the new edit, and the unrecognized entries stay alone in the key', async () => {
+      const { valid } = await seedMixed();
+      networkOffline = false;
+      sentWrites.length = 0;
+      sentPayloads.length = 0;
+
+      addLedgerTransaction({
+        kind: 'expense',
+        amountCny: 4,
+        categoryId: 'coffee',
+        accountId: 'wechat',
+        note: '在线新增',
+        localDay: '2026-12-06',
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await waitForPendingStudioSync();
+
+      expect(sentWrites).toHaveLength(valid.length + 1);
+      expect(JSON.stringify(sentPayloads)).not.toContain('UNKNOWN-MARKER-7');
+      expect(localStorage.getItem(KEY)).toBe(JSON.stringify(UNKNOWNS));
+    });
+
+    test('full sync that seeds an empty cloud from local data keeps the unrecognized entries too', async () => {
+      await queueOffline(['种子账']);
+      // The cloud is empty and nothing valid is queued; only unrecognized entries are stored.
+      localStorage.setItem(KEY, JSON.stringify(UNKNOWNS));
+      sentWrites.length = 0;
+
+      await syncStudioWithCloud();
+
+      expect(cloudTables.ledger_transactions.length).toBeGreaterThanOrEqual(1);
+      expect(localStorage.getItem(KEY)).toBe(JSON.stringify(UNKNOWNS));
+      expect(JSON.stringify(sentPayloads)).not.toContain('UNKNOWN-MARKER-7');
+    });
+
+    test('countStudioOutboxOps: valid ops keep their count, unrecognized ones add 1 and flag unknown; null user id is 0; it writes nothing', async () => {
       const { valid, mixedRaw } = await seedMixed();
-      const key = STUDIO_OUTBOX_PREFIX + 'user-alpha';
 
       setStudioPendingUnknown(false);
       await expect(countStudioOutboxOps('user-alpha')).resolves.toBe(valid.length + 1);
       expect(isStudioPendingUnknown()).toBe(true);
-      expect(localStorage.getItem(key)).toBe(mixedRaw);
+      expect(localStorage.getItem(KEY)).toBe(mixedRaw);
 
       setStudioPendingUnknown(false);
       await expect(countStudioOutboxOps(null)).resolves.toBe(0);
       expect(isStudioPendingUnknown()).toBe(false);
 
-      localStorage.setItem(key, JSON.stringify([KINDLESS, { kind: 5 }]));
+      localStorage.setItem(KEY, JSON.stringify([UNKNOWNS[0], { kind: 5 }]));
       await expect(countStudioOutboxOps('user-alpha')).resolves.toBe(1);
       expect(isStudioPendingUnknown()).toBe(true);
 
       setStudioPendingUnknown(false);
-      localStorage.setItem(key, JSON.stringify(valid));
+      localStorage.setItem(KEY, JSON.stringify(valid));
       await expect(countStudioOutboxOps('user-alpha')).resolves.toBe(valid.length);
       expect(isStudioPendingUnknown()).toBe(false);
     });

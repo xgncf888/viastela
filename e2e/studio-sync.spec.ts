@@ -438,6 +438,35 @@ test('successful sync then 退出登录 signs out at once with no dialog and no 
   await context.close();
 });
 
+test('an unrecognized outbox entry (no kind) stays in the key after a normal push and is never sent', async ({ browser }) => {
+  const cloud = emptyCloud(false);
+  const entry = { id: 'no-kind', note: 'UNKNOWN-MARKER-7' };
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  await seedSessionOnce(page);
+  await page.addInitScript(
+    ({ key, value }) => {
+      if (sessionStorage.getItem('e2e-outbox-seeded') === '1') return;
+      sessionStorage.setItem('e2e-outbox-seeded', '1');
+      localStorage.setItem(key, value);
+    },
+    { key: studioOutboxKey(userId), value: JSON.stringify([entry]) },
+  );
+  await installStudioCloudApi(page, cloud);
+
+  await page.goto('/');
+  await logLedger(page, '便利店饭团 9 微信');
+  await expect.poll(() => cloud.ledgerTransactions.map((row) => row.note)).toContain('便利店饭团');
+  await page.getByRole('button', { name: '我的' }).click();
+
+  // The push emptied the valid ops; the entry it cannot read is still there, alone, unchanged.
+  await expect
+    .poll(() => page.evaluate((key) => localStorage.getItem(key), studioOutboxKey(userId)))
+    .toBe(JSON.stringify([entry]));
+  expect(JSON.stringify(cloud)).not.toContain('UNKNOWN-MARKER-7');
+  await context.close();
+});
+
 test('503: 仍然退出 drops the N queued edits, lands on /login, and the next account on this device sees none of them', async ({
   browser,
 }) => {

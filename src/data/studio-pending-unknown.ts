@@ -1,3 +1,5 @@
+import { splitStudioOutboxItems } from '@/core/studio-outbox';
+
 /**
  * Whether the last sign-out count could not read the Studio queue (so the number would be a guess).
  * Set by studio-sign-out-hook.ts, read by the sign-out dialog. Its own file so the hook is only pulled in by the app shell.
@@ -15,9 +17,10 @@ let unknown = false;
  *   [valid x2, kind-less] -> { count: 3, unknown: true }
  */
 export function classifyStudioOutboxItems(items: readonly unknown[]): { count: number; unknown: boolean } {
-  const valid = items.filter((item) => typeof (item as { kind?: unknown } | null)?.kind === 'string').length;
-  const unreadable = valid < items.length;
-  return { count: valid + (unreadable ? 1 : 0), unknown: unreadable };
+  // "Unrecognized" is defined once, in splitStudioOutboxItems (src/core/studio-outbox.ts), which the push path uses too.
+  const { ops, unrecognized } = splitStudioOutboxItems(items);
+  const unreadable = unrecognized.length > 0;
+  return { count: ops.length + (unreadable ? 1 : 0), unknown: unreadable };
 }
 
 export function isStudioPendingUnknown(): boolean {

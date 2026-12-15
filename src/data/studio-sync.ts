@@ -24,8 +24,9 @@ import type {
 } from '@/core/life-milestones-okr';
 import {
   coalesceStudioOutboxOp,
+  mergeStudioOutboxItems,
   overlayOutboxItems,
-  parseStudioOutboxJson,
+  parseStudioOutboxSplit,
   type StudioLedgerSettingsPayload,
   type StudioOutboxOp,
 } from '@/core/studio-outbox';
@@ -166,26 +167,48 @@ function outboxKey(userId: string): string {
   return `${OUTBOX_PREFIX}${userId}`;
 }
 
-export async function readStudioOutbox(userId: string): Promise<StudioOutboxOp[]> {
-  if (!userId.trim()) return [];
+/**
+ * What is stored in a user's outbox key, split once for every site that touches it (push, write-back after a
+ * failure, key clearing after a success, enqueue, seeding): the ops that can be pushed, and the unrecognized
+ * entries (no string kind, see isStudioOutboxOp) that must be kept as they are. Lenient: a key that cannot be read
+ * or is not a list gives nothing on either side, as the push path always did.
+ */
+type StoredStudioOutbox = { ops: StudioOutboxOp[]; unrecognized: unknown[] };
+
+async function readStoredStudioOutbox(userId: string): Promise<StoredStudioOutbox> {
+  if (!userId.trim()) return { ops: [], unrecognized: [] };
   try {
     if (typeof localStorage !== 'undefined') {
       const syncRaw = localStorage.getItem(outboxKey(userId));
-      if (syncRaw !== null) return parseStudioOutboxJson(syncRaw);
+      if (syncRaw !== null) return parseStudioOutboxSplit(syncRaw);
     }
     const store = await localStore();
-    return parseStudioOutboxJson(await store.getItem(outboxKey(userId)));
+    return parseStudioOutboxSplit(await store.getItem(outboxKey(userId)));
   } catch {
-    return [];
+    return { ops: [], unrecognized: [] };
   }
 }
 
-async function writeStudioOutbox(userId: string, ops: readonly StudioOutboxOp[]): Promise<void> {
+/** The ops that can be pushed (unrecognized entries are not part of this list). */
+export async function readStudioOutbox(userId: string): Promise<StudioOutboxOp[]> {
+  return (await readStoredStudioOutbox(userId)).ops;
+}
+
+/**
+ * The one writer of an outbox key. It stores the unrecognized entries (as read, unchanged) as a block at the
+ * front, then the ops; the key is removed only when that whole list is empty.
+ */
+async function writeStoredStudioOutbox(
+  userId: string,
+  ops: readonly StudioOutboxOp[],
+  unrecognized: readonly unknown[],
+): Promise<void> {
   if (!userId.trim()) return;
-  const serialized = JSON.stringify(ops);
+  const merged = mergeStudioOutboxItems(unrecognized, ops);
+  const serialized = JSON.stringify(merged);
   try {
     if (typeof localStorage !== 'undefined') {
-      if (ops.length === 0) localStorage.removeItem(outboxKey(userId));
+      if (merged.length === 0) localStorage.removeItem(outboxKey(userId));
       else localStorage.setItem(outboxKey(userId), serialized);
     }
   } catch {
@@ -193,7 +216,7 @@ async function writeStudioOutbox(userId: string, ops: readonly StudioOutboxOp[])
   }
   try {
     const store = await localStore();
-    if (ops.length === 0) await store.removeItem(outboxKey(userId));
+    if (merged.length === 0) await store.removeItem(outboxKey(userId));
     else await store.setItem(outboxKey(userId), serialized);
   } catch {
     // Ignore async storage errors
@@ -295,9 +318,9 @@ export function enqueueStudioMutation(op: StudioOutboxOp): void {
       // Late enqueue: the device is leaving, or the queue was dropped since this mutation was made.
       // Never written, so nothing of a discarded queue comes back as an orphan.
       if (accountWritesClosed() || startedAtEpoch !== signOutEpoch) return;
-      const existing = await readStudioOutbox(session.userId);
-      const nextQueue = coalesceStudioOutboxOp(existing, op);
-      await writeStudioOutbox(session.userId, nextQueue);
+      const existing = await readStoredStudioOutbox(session.userId);
+      const nextQueue = coalesceStudioOutboxOp(existing.ops, op);
+      await writeStoredStudioOutbox(session.userId, nextQueue, existing.unrecognized);
       updateStatus({ mode: 'syncing', pendingCount: nextQueue.length });
       await flushStudioOutboxInternal(session.userId);
     })
@@ -542,7 +565,9 @@ async function executeSingleOutboxOp(userId: string, op: StudioOutboxOp, signal:
 
 async function flushStudioOutboxInternal(userId: string, signal?: AbortSignal): Promise<StudioOutboxOp[]> {
   const epoch = signOutEpoch;
-  const queue = await readStudioOutbox(userId);
+  // Only the recognized ops are pushed. The unrecognized entries are never sent and never counted as synced; they
+  // go back into the key with whatever is left (writeStoredStudioOutbox), and the key is removed only when empty.
+  const { ops: queue, unrecognized } = await readStoredStudioOutbox(userId);
   if (epoch !== signOutEpoch) return [];
   if (queue.length === 0) {
     updateStatus({ mode: 'synced', pendingCount: 0, lastSyncedAt: new Date().toISOString() });
@@ -564,7 +589,7 @@ async function flushStudioOutboxInternal(userId: string, signal?: AbortSignal): 
   }
   // The person signed out (and chose to drop the queue) while this push was in flight.
   if (epoch !== signOutEpoch) return remaining;
-  await writeStudioOutbox(userId, remaining);
+  await writeStoredStudioOutbox(userId, remaining, unrecognized);
   updateStatus({
     mode: remaining.length === 0 ? 'synced' : 'offline-queued',
     pendingCount: remaining.length,
@@ -752,7 +777,9 @@ export async function syncStudioWithCloud(): Promise<void> {
         if (settingsPayload) {
           seedOps.push({ kind: 'upsert_settings', settings: settingsPayload });
         }
-        await writeStudioOutbox(session.userId, [...remainingOps, ...seedOps]);
+        // Seeding replaces the ops; the unrecognized entries stay in the key.
+        const { unrecognized } = await readStoredStudioOutbox(session.userId);
+        await writeStoredStudioOutbox(session.userId, [...remainingOps, ...seedOps], unrecognized);
         await flushStudioOutbox(session.userId);
         hydratedUserId = session.userId;
         return;
@@ -991,7 +1018,7 @@ export async function discardStudioOutbox(userId: string | null): Promise<void> 
  * (storage throws, broken JSON, valid JSON that is not a list) throws instead of counting 0, so the sign-out
  * hook counts it as 1 and marks the number unknown. A list with entries that have no string kind counts its
  * readable entries plus 1 for the rest and flags the number unknown (classifyStudioOutboxItems).
- * (readStudioOutbox stays lenient for the push path.)
+ * (The push path reads the same list leniently and keeps the unrecognized entries: readStoredStudioOutbox.)
  */
 export async function countStudioOutboxOps(userId: string | null): Promise<number> {
   if (!userId) return 0;
