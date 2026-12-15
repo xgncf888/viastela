@@ -22,6 +22,8 @@ import { Text } from '@/ui/Text';
 import { theme } from '@/ui/theme';
 import { StudioLoadingFallback, StudioSectionToggle } from '@/ui/WorkbenchPills';
 
+import type { ReviewSlot } from '@/features/review/review-slot';
+
 import { chartSeries } from './chart-model';
 import { lazyStudio } from '@/features/shell/lazy-studio';
 
@@ -31,7 +33,7 @@ function shortWeekday(localDay: string): string {
   return weekdayLabel(localDay).replace('星期', '周');
 }
 
-export function TrendScreen() {
+export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
   const { ready, loadError, records, pendingDeleteIds, daySwitch, timeZone, reload, refreshing, refreshError } = useWeight();
   const training = useOptionalTraining();
   const study = useOptionalStudy();
@@ -74,6 +76,7 @@ export function TrendScreen() {
   return (
     <Screen>
       <Content width="wide" inset={inset}>
+        {review?.top}
         <ScreenHeader
           kicker="趋势"
           title="近 7 日"
@@ -102,8 +105,9 @@ export function TrendScreen() {
                   <Text variant="caption">{`${startLabel} — ${endLabel}`}</Text>
                 </Row>
                 <Divider />
-                {!ready ? <Text variant="muted">{LOADING_TEXT}</Text> : null}
-                {ready && series.points.length === 0 ? (
+                {!ready ? (review ? review.loading : <Text variant="muted">{LOADING_TEXT}</Text>) : null}
+                {ready && series.points.length === 0 && review ? review.empty(() => openRecordSheet()) : null}
+                {ready && series.points.length === 0 && !review ? (
                   <EmptyState
                     title="还没有体重"
                     description="记下体重后，这里会画出每天最早的体重，以及一条平滑趋势。"

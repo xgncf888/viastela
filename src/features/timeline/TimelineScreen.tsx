@@ -41,6 +41,7 @@ import { StudioLoadingFallback, StudioSectionToggle } from '@/ui/WorkbenchPills'
 import { JournalSheet, type JournalSeed } from './JournalSheet';
 import { TimelineScroll } from './TimelineScroll';
 import { lazyStudio } from '@/features/shell/lazy-studio';
+import type { ReviewSlot } from '@/features/review/review-slot';
 
 const LazyTimelineStudioPanel = lazyStudio((mod) => mod.TimelineStudioPanel, { silent: true });
 
@@ -55,7 +56,7 @@ const TIMELINE_REGION = '时间线' as unknown as LoadingRegionName;
 
 type KeyedRecord = TimelineRecord & { dayKey: string };
 
-export function TimelineScreen() {
+export function TimelineScreen({ review }: { review?: ReviewSlot } = {}) {
   const { session } = useAuth();
   const inset = useShellInset();
   const pendingDeleteIds = useDeferredDeleteIds();
@@ -223,6 +224,7 @@ export function TimelineScreen() {
           if (cursor && !loadingMore) void loadMore();
         }}
       >
+        {review?.top}
         <ScreenHeader
           kicker="记录"
           title="时间线"
@@ -269,15 +271,17 @@ export function TimelineScreen() {
             void reload(filter, daySwitch, timeZone);
           }}
           skeleton={
-            <Card>
-              <SkeletonLedger lines={3} />
-            </Card>
+            <Card>{review ? review.loading : <SkeletonLedger lines={3} />}</Card>
           }
         >
           <Stack gap="lg">
             {groups.length === 0 ? (
               <Card>
-                <EmptyState title="还没有记录" description="" action={<Button label="写一条日志" variant="secondary" onPress={openCreate} />} />
+                {review ? (
+                  review.empty(openCreate)
+                ) : (
+                  <EmptyState title="还没有记录" description="" action={<Button label="写一条日志" variant="secondary" onPress={openCreate} />} />
+                )}
               </Card>
             ) : (
               groups.map((group) => (
