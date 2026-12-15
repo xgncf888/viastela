@@ -2,6 +2,27 @@ import { localStore } from './local-store';
 
 export type PersistedStoreListener = () => void;
 
+/** Mirror writes to the local store that have not finished yet (they run on a store that may be slow). */
+const pendingMirrorWrites = new Set<Promise<void>>();
+
+/**
+ * Resolves once every mirror write started so far has finished (or after `maxMs`, so a stuck store cannot hold
+ * sign-out). Sign-out awaits this before it deletes the stored keys: a write still on its way would otherwise land
+ * after the delete and bring the key back.
+ */
+export async function settlePersistedMirrorWrites(maxMs = 2_000): Promise<void> {
+  if (pendingMirrorWrites.size === 0) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, maxMs);
+  });
+  try {
+    await Promise.race([Promise.allSettled([...pendingMirrorWrites]).then(() => undefined), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export type PersistedStoreBus = {
   subscribe: (listener: PersistedStoreListener) => () => void;
   emit: () => void;
@@ -91,9 +112,13 @@ export function createPersistedStore<T>(options: {
     } catch {
       // Ignore synchronous quota errors
     }
-    void localStore()
+    const mirrored: Promise<void> = localStore()
       .then((store) => store.setItem(key, serialized))
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        pendingMirrorWrites.delete(mirrored);
+      });
+    pendingMirrorWrites.add(mirrored);
     bus.emit();
     return next;
   }

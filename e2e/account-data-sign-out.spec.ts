@@ -48,7 +48,7 @@ const PRESERVED: Record<string, string> = {
   'viastela.market.refresh_sec.v1': '30',
 };
 
-type State = { chunk: 'ok' | 'abort'; person: { userId?: string; email?: string } };
+type State = { chunk: 'ok' | 'abort'; person: { userId?: string; email?: string }; ledgerWrites?: string[] };
 
 async function install(page: Page, state: State): Promise<void> {
   await page.route('**/*', async (route: Route) => {
@@ -73,6 +73,10 @@ async function install(page: Page, state: State): Promise<void> {
     }
     const session = authSession(state.person);
     if (request.method() === 'OPTIONS') return void (await route.fulfill({ status: 204, headers: cors }));
+    if (state.ledgerWrites && request.method() !== 'GET' && url.includes('/rest/v1/ledger_transactions')) {
+      state.ledgerWrites.push(request.postData() ?? '');
+      return void (await route.fulfill({ status: 201, headers: cors, body: '[]' }));
+    }
     if (url.includes('/rest/v1/profiles')) {
       await route.fulfill({ status: 200, headers: cors, body: JSON.stringify({ user_id: session.user.id, day_switch: '04:00:00' }) });
       return;
@@ -209,4 +213,84 @@ test('Studio chunk blocked: the key sweep clears this account\'s outbox and data
   await expectNoAccountDataLeft(page, true);
   const all = await storage(page);
   expect(all[OUTBOX + OTHER_ACCOUNT], 'another account keeps its unsynced queue').toBe(otherQueue);
+});
+
+test('session expired at sign-out (no user id): no account\'s unsynced queue is deleted, the fixed keys still are', async ({ page }) => {
+  const state: State = { chunk: 'ok', person: {} };
+  const queueA = JSON.stringify([{ kind: 'upsert_tx', made: 'up-a' }]);
+  const queueB = JSON.stringify([{ kind: 'upsert_tx', made: 'up-b' }]);
+  await seedSessionOnce(page);
+  await install(page, state);
+  await page.goto('/');
+  await waitForTodayLoaded(page);
+  await seedAccountData(page, { [OUTBOX + userId]: queueA, [OUTBOX + OTHER_ACCOUNT]: queueB });
+  await page.reload();
+  await waitForTodayLoaded(page);
+
+  // The session is gone from this device (refresh token expired), so sign-out has no user id to go by.
+  await page.evaluate(() => localStorage.removeItem('sb-127-auth-token'));
+  await navItem(page, '我的').click();
+  const leave = page.getByRole('button', { name: '退出登录' });
+  await leave.click();
+  // A session with no id counts nothing to lose, but if a dialog still shows, leaving anyway is the same path.
+  const anyway = page.getByRole('button', { name: '仍然退出' });
+  if (await anyway.isVisible().catch(() => false)) await anyway.click();
+  await expect(page).toHaveURL(/\/login$/, { timeout: 30_000 });
+  await page.waitForTimeout(500);
+
+  const all = await storage(page);
+  expect(Object.keys(all).filter((key) => ACCOUNT_KEYS.includes(key) || key === TIMER_KEY)).toEqual([]);
+  expect(all[OUTBOX + userId], 'A keeps their unsynced queue').toBe(queueA);
+  expect(all[OUTBOX + OTHER_ACCOUNT], 'another account keeps theirs').toBe(queueB);
+  for (const [key, value] of Object.entries(PRESERVED)) expect(all[key], key + ' stays').toBe(value);
+});
+
+
+test('expired session, two unsynced queues: B signs in and only B\'s is pushed, A\'s stays untouched; A signs in later and A\'s pushes and empties', async ({ page }) => {
+  const state: State = { chunk: 'ok', person: {}, ledgerWrites: [] };
+  const op = (id: string, userKind: string) => ({ kind: 'upsert_tx', tx: { id, kind: 'expense', amountCny: 9, categoryId: 'coffee', accountId: 'wechat', note: userKind, localDay: '2026-12-06', createdAt: '2026-12-06T01:00:00.000Z', owner: 'me', ledgerId: 'ledger-daily' } });
+  const queueA = JSON.stringify([op('tx-a-unsynced', '甲的未同步账')]);
+  const queueB = JSON.stringify([op('tx-b-unsynced', '乙的未同步账')]);
+  const keyA = OUTBOX + userId;
+  const keyB = OUTBOX + SECOND_PERSON.userId;
+  await seedSessionOnce(page);
+  await install(page, state);
+  await page.goto('/');
+  await waitForTodayLoaded(page);
+  await page.evaluate(({ a, b, qa, qb }) => {
+    localStorage.setItem(a, qa);
+    localStorage.setItem(b, qb);
+  }, { a: keyA, b: keyB, qa: queueA, qb: queueB });
+  // Both queues are made after the page is up (no reload, which would start A's sync), then the session is dropped.
+  state.ledgerWrites = [];
+  await page.evaluate(() => localStorage.removeItem('sb-127-auth-token'));
+  await navItem(page, '我的').click();
+  await page.getByRole('button', { name: '退出登录' }).click();
+  const anyway = page.getByRole('button', { name: '仍然退出' });
+  if (await anyway.isVisible().catch(() => false)) await anyway.click();
+  await expect(page).toHaveURL(/\/login$/, { timeout: 30_000 });
+  await page.waitForTimeout(500);
+  expect((await storage(page))[keyA]).toBe(queueA);
+  expect((await storage(page))[keyB]).toBe(queueB);
+  expect(state.ledgerWrites).toEqual([]);
+
+  // B signs in: B's queue goes out, A's never does.
+  state.person = SECOND_PERSON;
+  await signIn(page);
+  await waitForTodayLoaded(page);
+  await expect.poll(async () => (await storage(page))[keyB], { timeout: 30_000 }).toBeUndefined();
+  expect(state.ledgerWrites.join('\n')).toContain('tx-b-unsynced');
+  expect(state.ledgerWrites.join('\n')).not.toContain('tx-a-unsynced');
+  expect((await storage(page))[keyA], 'A\'s queue is untouched').toBe(queueA);
+
+  // B leaves; A signs in again: A's queue now goes out and empties.
+  await signOutFromMe(page);
+  expect((await storage(page))[keyA]).toBe(queueA);
+  state.ledgerWrites = [];
+  state.person = {};
+  await signIn(page);
+  await waitForTodayLoaded(page);
+  await expect.poll(async () => (await storage(page))[keyA], { timeout: 30_000 }).toBeUndefined();
+  expect(state.ledgerWrites.join('\n')).toContain('tx-a-unsynced');
+  expect(state.ledgerWrites.join('\n')).not.toContain('tx-b-unsynced');
 });

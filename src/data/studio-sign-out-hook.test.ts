@@ -8,7 +8,7 @@ import {
   setStudioSignOutLoaderForTests,
 } from './studio-sign-out-hook';
 import { ACCOUNT_DATA_KEYS, SIGN_OUT_CLEARED_KEYS, STUDIO_OUTBOX_PREFIX } from './studio-storage-keys';
-import type { StudioSignOutImpl } from './studio-sync-registry';
+import { studioSignOut, type StudioSignOutImpl } from './studio-sync-registry';
 
 /** Studio's chunk is on demand; sign-out must stay safe when it is late or never arrives. */
 
@@ -217,6 +217,47 @@ describe('Studio sign-out hook (chunk not loaded)', () => {
 
     await expect(countSignOutPending('user-alpha')).resolves.toBe(1);
     expect(isStudioPendingUnknown()).toBe(true);
+  });
+
+  test('no user id (expired session), chunk not loaded: no outbox is counted or deleted, the fixed keys still go', async () => {
+    await seedStudioData();
+    const authSignOut = jest.fn(async () => undefined);
+
+    await expect(countSignOutPending(null)).resolves.toBe(0);
+    await expect(leaveDeviceSession(null, authSignOut)).resolves.toEqual({ status: 'signed-out' });
+    await leaveDeviceSession(null, authSignOut, { discardPending: true });
+
+    expect(authSignOut).toHaveBeenCalledTimes(2);
+    expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(OPS);
+    expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-beta')).toBe(OPS);
+    expect((await keysLeft()).filter((key) => SIGN_OUT_CLEARED_KEYS.includes(key))).toEqual([]);
+    for (const key of PRESERVED) expect(await store.getItem(key)).toBe('kept');
+  });
+
+  test('no user id (expired session), real Studio chunk loaded: same, no outbox deleted, fixed keys cleared', async () => {
+    setStudioSignOutLoaderForTests(async () => studioSignOut);
+    await seedStudioData();
+    await Promise.resolve();
+    const authSignOut = jest.fn(async () => undefined);
+
+    await expect(countSignOutPending(null)).resolves.toBe(0);
+    await expect(leaveDeviceSession(null, authSignOut)).resolves.toEqual({ status: 'signed-out' });
+    await leaveDeviceSession(null, authSignOut, { discardPending: true });
+
+    expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(OPS);
+    expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-beta')).toBe(OPS);
+    expect((await keysLeft()).filter((key) => SIGN_OUT_CLEARED_KEYS.includes(key))).toEqual([]);
+  });
+
+  test('a current user id, real Studio chunk loaded: only that account\'s outbox is deleted (discard and clear)', async () => {
+    setStudioSignOutLoaderForTests(async () => studioSignOut);
+    await seedStudioData();
+    await Promise.resolve();
+
+    await leaveDeviceSession('user-alpha', async () => undefined, { discardPending: true });
+
+    expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBeNull();
+    expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-beta')).toBe(OPS);
   });
 
   test('local-mode 「清除」 (clearLocalModeData) runs the same cleanup: the Studio keys go before the chunk is in', async () => {

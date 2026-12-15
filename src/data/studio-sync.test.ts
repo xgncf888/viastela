@@ -337,7 +337,8 @@ describe('studio-sync bidirectional cloud sync & offline outbox', () => {
 
     // Another account on this device sees an empty queue: the outbox stays keyed by user id.
     await expect(countStudioOutboxOps('user-beta')).resolves.toBe(0);
-    await expect(countStudioOutboxOps(null)).resolves.toBe(queued);
+    // No user id (expired session): sign-out drops no queue, so there is nothing to warn about.
+    await expect(countStudioOutboxOps(null)).resolves.toBe(0);
 
     // Network back: the push lands before auth.signOut runs, then the device is cleared.
     networkOffline = false;
@@ -406,6 +407,39 @@ describe('studio-sync bidirectional cloud sync & offline outbox', () => {
     sentWrites.length = 0;
     return (await readStudioOutbox('user-alpha')).length;
   }
+
+  test('expired session: sign-out keeps A\'s and B\'s queues; B signs in and pushes only B\'s; A signs in later and pushes A\'s', async () => {
+    const queuedA = await queueOffline(['A 的未同步账']);
+    expect(queuedA).toBeGreaterThanOrEqual(1);
+    const rawA = localStorage.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha') ?? '';
+    expect(rawA).toContain('A 的未同步账');
+    // B's earlier unsynced changes sit on the same device (made up from A's by swapping owner and note).
+    const rawB = rawA.replaceAll('user-alpha', 'user-beta').replaceAll('A 的未同步账', 'B 的未同步账');
+    localStorage.setItem(STUDIO_OUTBOX_PREFIX + 'user-beta', rawB);
+
+    // The session has expired: no user id at sign-out. Nothing is counted as lost, nothing is deleted.
+    activeSession = null;
+    await expect(leaveDeviceSession(null, async () => undefined)).resolves.toEqual({ status: 'signed-out' });
+    expect(localStorage.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(rawA);
+    expect(localStorage.getItem(STUDIO_OUTBOX_PREFIX + 'user-beta')).toBe(rawB);
+
+    // B signs in and syncs: only B's queue goes out, A's is not read, not sent and not changed.
+    activeSession = { userId: 'user-beta', email: 'beta@example.com' };
+    sentWrites.length = 0;
+    await syncStudioWithCloud();
+    const ledgerNotes = () => cloudTables.ledger_transactions.map((row) => String(row.user_id) + ':' + String(row.note));
+    expect(ledgerNotes()).toEqual(['user-beta:B 的未同步账']);
+    expect(await readStudioOutbox('user-beta')).toEqual([]);
+    expect(localStorage.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(rawA);
+
+    // B leaves normally; only B's (empty) queue is touched. A signs in again: A's queue pushes and empties.
+    await expect(leaveDeviceSession('user-beta', async () => undefined)).resolves.toEqual({ status: 'signed-out' });
+    expect(localStorage.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(rawA);
+    activeSession = { userId: 'user-alpha', email: 'alpha@example.com' };
+    await syncStudioWithCloud();
+    expect(ledgerNotes().sort()).toEqual(['user-alpha:A 的未同步账', 'user-beta:B 的未同步账']);
+    expect(await readStudioOutbox('user-alpha')).toEqual([]);
+  });
 
   test('an aborted push cancels the request in flight and sends no further op; unsent ops stay queued', async () => {
     const queued = await queueOffline(['中止一', '中止二', '中止三']);
@@ -484,12 +518,54 @@ describe('real Studio clear (chunk loaded): the running timer and the other acco
     for (const key of PRESERVED) expect(await store.getItem(key)).toBe('kept');
   });
 
-  test('with no user id (local mode, no session) every outbox goes', async () => {
+  test('with no user id (expired session) no outbox goes, but the fixed keys still do', async () => {
+    for (const key of SIGN_OUT_CLEARED_KEYS) await store.setItem(key, '{"made":"up"}');
     await store.setItem(STUDIO_OUTBOX_PREFIX + 'user-alpha', OPS);
     await store.setItem(STUDIO_OUTBOX_PREFIX + 'user-beta', OPS);
 
     await clearStudioOnSignOut(null);
 
-    expect([...(await store.getAllKeys())].filter((key) => key.startsWith(STUDIO_OUTBOX_PREFIX))).toEqual([]);
+    const keys = [...(await store.getAllKeys())];
+    expect(keys.filter((key) => key.startsWith(STUDIO_OUTBOX_PREFIX)).sort()).toEqual([
+      STUDIO_OUTBOX_PREFIX + 'user-alpha',
+      STUDIO_OUTBOX_PREFIX + 'user-beta',
+    ]);
+    expect(keys.filter((key) => SIGN_OUT_CLEARED_KEYS.includes(key))).toEqual([]);
+  });
+
+  test('「仍然退出」 with no user id (discard null) drops no outbox; with a user id only that account\'s', async () => {
+    await store.setItem(STUDIO_OUTBOX_PREFIX + 'user-alpha', OPS);
+    await store.setItem(STUDIO_OUTBOX_PREFIX + 'user-beta', OPS);
+
+    await discardStudioOutbox(null);
+    expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(OPS);
+    expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-beta')).toBe(OPS);
+
+    await discardStudioOutbox('user-alpha');
+    expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBeNull();
+    expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-beta')).toBe(OPS);
+  });
+
+  test('a slow local store (delayed mirror writes) does not bring A\'s keys back after the sign-out clear completes', async () => {
+    const inner = createMemoryLocalStore();
+    const slow = {
+      ...inner,
+      // Mirror writes land late, the way an async native store can.
+      setItem: async (key: string, value: string) => {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        await inner.setItem(key, value);
+      },
+    };
+    setLocalStoreForTests(slow);
+    addLedgerTransaction({ kind: 'expense', amountCny: 12, categoryId: 'coffee', accountId: 'wechat', note: '慢存储 A 的账', localDay: '2026-11-29' });
+    await inner.setItem(STUDIO_OUTBOX_PREFIX + 'user-alpha', OPS);
+
+    await clearStudioOnSignOut('user-alpha');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    const keys = [...(await inner.getAllKeys())];
+    expect(keys.filter((key) => SIGN_OUT_CLEARED_KEYS.includes(key))).toEqual([]);
+    expect(keys).not.toContain(STUDIO_OUTBOX_PREFIX + 'user-alpha');
+    expect(readBookkeepingState().transactions.some((tx) => tx.note === '慢存储 A 的账')).toBe(false);
   });
 });

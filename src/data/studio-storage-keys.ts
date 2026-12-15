@@ -45,8 +45,15 @@ export const SIGN_OUT_CLEARED_KEYS: readonly string[] = [...STUDIO_FIXED_KEYS, .
 
 /**
  * The outbox keys a sign-out clears. An outbox key is the prefix plus the user id, so: that account's queue
- * only; every account's with `null` (no session, local mode).
+ * only. With `null` (no user id, e.g. an expired session) nothing matches: those are changes the person saw
+ * as saved, and another account cannot read this account's key anyway. Only `isAnyStudioOutboxKey` clears
+ * every account's queue, and only clearLocalModeData (dev-only) uses it.
  */
 export function isStudioOutboxKeyToClear(key: string, userId: string | null): boolean {
-  return userId ? key === STUDIO_OUTBOX_PREFIX + userId : key.startsWith(STUDIO_OUTBOX_PREFIX);
+  return userId ? key === STUDIO_OUTBOX_PREFIX + userId : false;
+}
+
+/** Any account's outbox key. Only clearLocalModeData (dev-only) may use this to wipe every queue. */
+export function isAnyStudioOutboxKey(key: string): boolean {
+  return key.startsWith(STUDIO_OUTBOX_PREFIX);
 }

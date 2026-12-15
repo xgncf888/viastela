@@ -13,13 +13,15 @@
  * changes" wording without a number. The push needs the real code, so it waits for the chunk within the
  * pre-sign-out budget. discard and clear, when the chunk is not in, wipe the keys directly from the one list
  * (studio-storage-keys.ts), so the next account on this device cannot see them. The outbox goes by account:
- * the signed-out account's queue only, never another account's.
+ * the signed-out account's queue only, never another account's, and with no user id (expired session) no
+ * queue at all.
  *
  * Imports: auth.ts, local-store.ts (already on the first screen) and the key list. Nothing from Studio, so this
  * file keeps Studio out of the shared chunk.
  */
 import { registerSignOutCleanup, registerSignOutPending } from './auth';
 import { localStore } from './local-store';
+import { settlePersistedMirrorWrites } from './persisted-store';
 import { isStudioPendingUnknown, setStudioPendingUnknown } from './studio-pending-unknown';
 import { isStudioOutboxKeyToClear, SIGN_OUT_CLEARED_KEYS } from './studio-storage-keys';
 import type { StudioSignOutImpl } from './studio-sync-registry';
@@ -89,8 +91,12 @@ async function removeKeys(match: (key: string) => boolean): Promise<void> {
  * while the Studio chunk is still downloading or failed. Same rule as the real reader: an item with a string
  * kind is one change. Throws when storage cannot be read or a queue is not a JSON array (broken JSON, {}, null:
  * then the answer is "unknown", never 0).
+ * With no user id (e.g. an expired session) the answer is 0 on purpose: the count is what sign-out would drop,
+ * and that sign-out drops no outbox (isStudioOutboxKeyToClear matches nothing), so no one is warned about
+ * changes that stay on the device for their account's next sign-in.
  */
 async function storedPendingCount(userId: string | null): Promise<number> {
+  if (!userId) return 0;
   const store = await localStore();
   let total = 0;
   for (const key of (await storageKeys()).filter((k) => isStudioOutboxKeyToClear(k, userId))) {
@@ -174,6 +180,7 @@ export function ensureStudioSignOutHookRegistered(): void {
   registerSignOutCleanup(async (userId) => {
     // Same rule as discard: without the chunk the stored keys are the only copy; do not make sign-out wait.
     if (!loaded) {
+      await settlePersistedMirrorWrites();
       const fixed = new Set(SIGN_OUT_CLEARED_KEYS);
       await removeKeys((key) => fixed.has(key) || isStudioOutboxKeyToClear(key, userId));
       return;

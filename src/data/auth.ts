@@ -14,11 +14,12 @@ import { closeAccountWrites, reopenAccountWrites } from './account-writes';
 import { countUiSaves } from './ui-saves';
 import { getSupabase, resetSupabaseClient } from './client';
 import { clearLocalDb } from './local-db';
+import { localStore } from './local-store';
 import { currentOrigin, oauthRedirectTo, type OAuthProvider } from './oauth';
 import { clearQuoteCache } from './quoteCache';
 import { clearRecordOutbox } from './record-outbox';
 import { clearServiceWorkerRuntimeCache } from './runtime-cache';
-import { isStudioOutboxKeyToClear, SIGN_OUT_CLEARED_KEYS } from './studio-storage-keys';
+import { isAnyStudioOutboxKey, SIGN_OUT_CLEARED_KEYS } from './studio-storage-keys';
 
 export type AuthSession = {
   userId: string;
@@ -76,7 +77,7 @@ export async function countSignOutPending(userId: string | null): Promise<number
   return counts.reduce((sum, value) => sum + value, 0);
 }
 
-/** Live count for the signed-in person (or every queue on the device when there is no session). */
+/** Live count for the signed-in person (0 when there is no session id: that sign-out drops no queue). */
 export async function countPendingForSignOut(): Promise<number> {
   return countSignOutPending(await sessionUserId());
 }
@@ -500,6 +501,13 @@ export async function clearLocalModeData(): Promise<void> {
   if (!__DEV__) return;
   await clearLocalDb();
   await Promise.all([...signOutCleanups].map((fn) => fn(null)));
+  // The cleanups above leave every outbox alone with no user id; this dev-only wipe is the one place that drops them all.
+  try {
+    const store = await localStore();
+    for (const key of await store.getAllKeys()) if (isAnyStudioOutboxKey(key)) await store.removeItem(key);
+  } catch {
+    // Ignore storage errors
+  }
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem('viastela.local_mode');
@@ -509,7 +517,7 @@ export async function clearLocalModeData(): Promise<void> {
       for (const key of SIGN_OUT_CLEARED_KEYS) localStorage.removeItem(key);
       for (let idx = localStorage.length - 1; idx >= 0; idx -= 1) {
         const key = localStorage.key(idx);
-        if (key && isStudioOutboxKeyToClear(key, null)) localStorage.removeItem(key);
+        if (key && isAnyStudioOutboxKey(key)) localStorage.removeItem(key);
       }
       const keys = new Set([
         supabaseAuthStorageKey(configuredSupabaseUrl()),

@@ -352,7 +352,7 @@ describe('leaveDeviceSession: push before sign-out, never clear unsynced data si
     expect(calls).toEqual(['auth.signOut', 'cleanup:user-a']);
   });
 
-  test('with no live session nothing can be pushed, and every queue on the device is counted', async () => {
+  test('with no live session nothing can be pushed, and the sources are asked with no user id', async () => {
     queueSource(1, async () => 0);
     await expect(leaveDeviceSession(null, authSignOut)).resolves.toEqual({ status: 'blocked', pending: 1 });
     expect(calls).toEqual(['count:all']);

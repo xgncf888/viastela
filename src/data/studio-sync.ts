@@ -37,7 +37,7 @@ import { getSupabase } from './client';
 import type { Json } from './database.types';
 import { liveRows } from './live-rows';
 import { localStore } from './local-store';
-import { createPersistedStoreBus, type PersistedStoreListener } from './persisted-store';
+import { createPersistedStoreBus, settlePersistedMirrorWrites, type PersistedStoreListener } from './persisted-store';
 import { SIGN_OUT_CLEARED_KEYS, STUDIO_OUTBOX_PREFIX, STUDIO_OWNER_KEY } from './studio-storage-keys';
 
 export type StudioSyncStatus = {
@@ -945,11 +945,13 @@ export async function clearStudioOnSignOut(userId?: string | null): Promise<void
   resetAllLocalStudioStores();
   await writeStoredOwner(null);
   updateStatus({ mode: 'local', pendingCount: 0, lastSyncedAt: null });
+  // The resets' mirror writes may still be on their way to a slow store; let them land first, or they land after the delete.
+  await settlePersistedMirrorWrites();
   try {
     // Memory is back to the defaults above; now the stored copies go, from the same list the key sweep uses
     // (studio-storage-keys.ts). The resets' own mirror writes were queued before this point, so they land first.
-    // The outbox: this account's only (every account's with no user id).
-    const keys = [...SIGN_OUT_CLEARED_KEYS, ...(userId ? [outboxKey(userId)] : await storedOutboxKeys())];
+    // The outbox: this account's only; with no user id (expired session) none, so unsynced changes are kept.
+    const keys = [...SIGN_OUT_CLEARED_KEYS, ...(userId ? [outboxKey(userId)] : [])];
     if (typeof localStorage !== 'undefined') for (const k of keys) localStorage.removeItem(k);
     const store = await localStore();
     await Promise.all(keys.map((k) => store.removeItem(k)));
@@ -964,12 +966,14 @@ export async function settleStudioOutbox(): Promise<void> {
 }
 
 /**
- * 「仍然退出」: drops the outbox (one user's, or every one on the device with `null`) before sign-out.
- * Bumping the epoch makes any push that is still unwinding stop and never write the queue back.
+ * 「仍然退出」: drops this user's outbox before sign-out. With `null` (no user id, e.g. an expired session)
+ * it drops nothing: those changes stay on the device. Bumping the epoch makes any push that is still unwinding
+ * stop and never write the queue back.
  */
 export async function discardStudioOutbox(userId: string | null): Promise<void> {
   signOutEpoch += 1;
-  const keys = userId ? [outboxKey(userId)] : await storedOutboxKeys();
+  if (!userId) return;
+  const keys = [outboxKey(userId)];
   try {
     if (typeof localStorage !== 'undefined') for (const k of keys) localStorage.removeItem(k);
     const store = await localStore();
@@ -980,36 +984,10 @@ export async function discardStudioOutbox(userId: string | null): Promise<void> 
   updateStatus({ pendingCount: 0 });
 }
 
-async function storedOutboxKeys(): Promise<string[]> {
-  const keys = new Set<string>();
-  try {
-    if (typeof localStorage !== 'undefined') {
-      for (let idx = 0; idx < localStorage.length; idx += 1) {
-        const k = localStorage.key(idx);
-        if (k && k.startsWith(OUTBOX_PREFIX)) keys.add(k);
-      }
-    }
-  } catch {
-    // Ignore
-  }
-  try {
-    const store = await localStore();
-    for (const k of await store.getAllKeys()) {
-      if (k.startsWith(OUTBOX_PREFIX)) keys.add(k);
-    }
-  } catch {
-    // Ignore
-  }
-  return [...keys];
-}
-
 /**
- * Unsynced Studio ops that sign-out would drop. With a user id, that user's queue; with `null`
- * (no live session), every queue on this device, because that sign-out clears them all.
+ * Unsynced Studio ops that sign-out would drop: that user's queue. With `null` (no live session) it is 0,
+ * because that sign-out drops no queue.
  */
 export async function countStudioOutboxOps(userId: string | null): Promise<number> {
-  if (userId) return (await readStudioOutbox(userId)).length;
-  const keys = await storedOutboxKeys();
-  const counts = await Promise.all(keys.map(async (k) => (await readStudioOutbox(k.slice(OUTBOX_PREFIX.length))).length));
-  return counts.reduce((sum, value) => sum + value, 0);
+  return userId ? (await readStudioOutbox(userId)).length : 0;
 }
