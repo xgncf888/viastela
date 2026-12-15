@@ -1,4 +1,4 @@
-import { StyleSheet } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { counterLabel } from '@/core/input-limits';
 
@@ -7,24 +7,32 @@ import { theme } from './theme';
 import { useTheme } from './ThemeProvider';
 
 /**
- * Quiet "N/max" under the bottom-right corner of an input. Appears at 80% of the limit, stops at the limit,
- * and stays the same faint colour all the way (no red, no toast). Sits outside the input, so TextField is untouched.
+ * Quiet "N/max" under the bottom-right corner of an input row. The row keeps its height from the first frame, so the text
+ * appearing at 80% moves nothing below it. Faint colour all the way to the limit (no red, no toast); digits are tabular so
+ * the number does not wobble. Sits outside the input, so TextField is untouched.
  */
 export function CharCounter({ value, max }: { value: string; max: number }) {
   const { color } = useTheme();
   const label = counterLabel(value, max);
-  if (!label) return null;
   return (
-    <Text variant="caption" style={[styles.counter, { color: color.textFaint }]} accessibilityLabel={`已输入 ${label} 字`}>
-      {label}
-    </Text>
+    <View style={styles.row}>
+      {label ? (
+        <Text variant="caption" style={[styles.counter, { color: color.textFaint }]} accessibilityLabel={`已输入 ${label} 字`}>
+          {label}
+        </Text>
+      ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  counter: {
-    alignSelf: 'flex-end',
-    textAlign: 'right',
+  row: {
+    alignItems: 'flex-end',
+    height: theme.lineHeight.caption,
     marginTop: theme.space.xs,
+  },
+  counter: {
+    textAlign: 'right',
+    fontVariant: ['tabular-nums'],
   },
 });

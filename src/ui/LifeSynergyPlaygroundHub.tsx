@@ -43,6 +43,7 @@ import { useI18n } from './use-i18n';
 
 import { Button } from './Button';
 import { CharCounter } from './CharCounter';
+import { GrowingTextInput } from './GrowingTextInput';
 import { Card, cardSurfaceStyle } from './Card';
 import { Chip } from './Chip';
 import { ChipGroup } from './ChipGroup';
@@ -611,13 +612,22 @@ export function LifeSynergyPlaygroundHub({
                     />
                   </View>
                 </Row>
-                <TextField
-                  label="信件正文"
-                  value={capMessage}
-                  onChangeText={(text) => setCapMessage(clampToLimit(text, CAPSULE_MAX))}
-                  placeholder="写下此刻的目标、体重与资产状态，或者对未来纪念日的期许..."
-                />
-                <CharCounter value={capMessage} max={CAPSULE_MAX} />
+                <View>
+                  <Text variant="caption" style={{ fontWeight: theme.fontWeight.semibold, marginBottom: theme.space.xs }}>
+                    信件正文
+                  </Text>
+                  <GrowingTextInput
+                    accessibilityLabel="信件正文"
+                    value={capMessage}
+                    onChangeText={(text) => setCapMessage(clampToLimit(text, CAPSULE_MAX))}
+                    minLines={5}
+                    maxLines={10}
+                    fontSize={theme.font.tab}
+                    lineHeight={theme.lineHeight.tab}
+                    placeholder="写下此刻的目标、体重与资产状态，或者对未来纪念日的期许..."
+                  />
+                  <CharCounter value={capMessage} max={CAPSULE_MAX} />
+                </View>
                 <Row gap="sm">
                   <Button label="封存时间胶囊" onPress={onCreateCapsule} />
                   <Button label="取消" variant="ghost" onPress={() => setCapsuleFormOpen(false)} />

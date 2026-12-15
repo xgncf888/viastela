@@ -1,5 +1,15 @@
 import { createElement, useEffect, useMemo, useState } from 'react';
-import { Platform, Pressable, Share, StyleSheet, TextInput, View, type ViewStyle } from 'react-native';
+import {
+  type NativeSyntheticEvent,
+  Platform,
+  Pressable,
+  Share,
+  StyleSheet,
+  TextInput,
+  type TextInputKeyPressEventData,
+  View,
+  type ViewStyle,
+} from 'react-native';
 
 import {
   type BookkeepingState,
@@ -79,6 +89,7 @@ import { recordPledgeReward } from '@/data/life-gamification';
 import { readEffectiveTimePricing, subscribeTimePricingStore } from '@/data/time-pricing';
 
 import { CharCounter } from './CharCounter';
+import { GrowingTextInput } from './GrowingTextInput';
 import { Text } from './Text';
 import { theme } from './theme';
 import { useTheme } from './ThemeProvider';
@@ -1183,6 +1194,20 @@ export function BookkeepingLedgerHub({
     playCashRegisterTick('income');
   }
 
+  /** Web: Enter sends, Shift+Enter breaks the line (not while an IME is composing). Phones: Enter breaks the line, the button sends. */
+  function handleChatKeyPress(event: NativeSyntheticEvent<TextInputKeyPressEventData>) {
+    if (Platform.OS !== 'web') return;
+    const key = event as unknown as {
+      key: string;
+      shiftKey: boolean;
+      nativeEvent: { isComposing?: boolean; keyCode?: number };
+      preventDefault: () => void;
+    };
+    if (key.key !== 'Enter' || key.shiftKey || key.nativeEvent.isComposing || key.nativeEvent.keyCode === 229) return;
+    key.preventDefault();
+    handleSendChat();
+  }
+
   function handleBindFriendRoom() {
     const next = bindCoupleFriendAndRoom({
       partnerFriendCode: friendCodeDraft,
@@ -2094,32 +2119,36 @@ export function BookkeepingLedgerHub({
             </View>
           ) : null}
 
-          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-            <View style={{ flex: 1, minWidth: 240 }}>
-              <TextInput
+          <View>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+              <GrowingTextInput
                 value={chatInput}
                 onChangeText={(text) => setChatInput(clampToLimit(text, CHAT_MAX))}
-                onSubmitEditing={handleSendChat}
+                onKeyPress={handleChatKeyPress}
+                minLines={1}
+                maxLines={4}
+                fontSize={theme.font.sm}
+                lineHeight={theme.lineHeight.sm}
                 placeholder={t(`给${state.coupleProfile.partnerName}发消息或讨论账单…`, 'Message your partner…')}
                 placeholderTextColor={pal.muted}
                 style={[
                   styles.smartInput,
-                  { flex: 0, minWidth: 0, height: 34, backgroundColor: pal.inputBg, borderColor: pal.pinkBorder, color: pal.ink },
+                  { backgroundColor: pal.inputBg, borderColor: pal.pinkBorder, color: pal.ink },
                   Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as ViewStyle) : null,
                 ]}
               />
-              <CharCounter value={chatInput} max={CHAT_MAX} />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="发送双人聊天消息"
+                onPress={handleSendChat}
+                style={[styles.smartSubmitBtn, { height: 34, backgroundColor: `${pal.pink}24`, borderColor: pal.pink }]}
+              >
+                <Text variant="caption" style={{ color: pal.pink, fontSize: 11, fontWeight: '700' }}>
+                  {t('发送消息', 'Send')}
+                </Text>
+              </Pressable>
             </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="发送双人聊天消息"
-              onPress={handleSendChat}
-              style={[styles.smartSubmitBtn, { height: 34, backgroundColor: `${pal.pink}24`, borderColor: pal.pink }]}
-            >
-              <Text variant="caption" style={{ color: pal.pink, fontSize: 11, fontWeight: '700' }}>
-                {t('发送消息', 'Send')}
-              </Text>
-            </Pressable>
+            <CharCounter value={chatInput} max={CHAT_MAX} />
           </View>
         </View>
       ) : null}
