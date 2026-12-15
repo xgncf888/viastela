@@ -4,7 +4,7 @@ import {
   DEFAULT_LEDGER_BOOKS,
   type LedgerTransaction,
 } from './bookkeeping';
-import { isSeedChatId, mergeChats, nextChatClearedCount } from './studio-merge';
+import { countHeldDropped, isSeedChatId, mergeChats, nextChatClearedCount } from './studio-merge';
 
 /**
  * Merging a partner's pasted sync code into the local bookkeeping state. It lives in its own file, imported only by
@@ -42,7 +42,11 @@ export function mergePartnerBookkeepingState(
     mergedChats.items.filter((m) => !localChatIds.has(m.id) && !isSeedChatId(m.id)).map((m) => m.id),
   );
   const hadNoHistory = !localChats.some((m) => !isSeedChatId(m.id));
-  const clearedCount = nextChatClearedCount(local.chatClearedCount, mergedChats.dropped, hadNoHistory);
+  const clearedCount = nextChatClearedCount(
+    local.chatClearedCount,
+    countHeldDropped(localChats, mergedChats.droppedIds),
+    hadNoHistory && mergedChats.items.some((m) => !isSeedChatId(m.id)),
+  );
 
   const localBooks = local.ledgerBooks ?? [...DEFAULT_LEDGER_BOOKS];
   const existingBookIds = new Set(localBooks.map((b) => b.id));

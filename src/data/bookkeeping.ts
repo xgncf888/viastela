@@ -563,9 +563,10 @@ export function sendCoupleChatMessage(input: {
     ...cur,
     chatMessages: [...list, msg],
   };
-  writeBookkeepingState(next);
-  broadcastStateToPartner(next);
-  return next;
+  // The state that comes back is what was stored: trimmed to KEEP_LATEST, with the cleared count up to date.
+  const written = writeBookkeepingState(next);
+  broadcastStateToPartner(written);
+  return written;
 }
 
 export function bindCoupleFriendAndRoom(input: {
@@ -642,10 +643,10 @@ export function simulatePartnerLiveSyncEvent(todayLocalDay: string): {
     transactions: [addedTx, ...cur.transactions],
     chatMessages: [...(cur.chatMessages ?? [...DEFAULT_COUPLE_CHAT_MESSAGES]), addedChat],
   };
-  writeBookkeepingState(next);
+  const written = writeBookkeepingState(next);
   enqueueStudioMutation({ kind: 'upsert_tx', tx: addedTx });
-  broadcastStateToPartner(next);
-  return { state: next, addedTx, addedChat };
+  broadcastStateToPartner(written);
+  return { state: written, addedTx, addedChat };
 }
 
 export function updateWealthPlanConfig(patch: Partial<WealthPlanConfig>): BookkeepingState {
@@ -837,11 +838,11 @@ export function importPartnerBookkeepingJson(rawJson: string): {
   const incoming = parsed.sanctuary?.bookkeeping ?? parsed;
   const prevIds = new Set(cur.transactions.map((tx) => tx.id));
   const { merged, addedTxCount, addedChatCount } = mergePartnerBookkeepingState(cur, incoming);
-  writeBookkeepingState(merged);
-  for (const tx of merged.transactions) {
+  const written = writeBookkeepingState(merged);
+  for (const tx of written.transactions) {
     if (!prevIds.has(tx.id)) enqueueStudioMutation({ kind: 'upsert_tx', tx });
   }
-  return { state: merged, addedTxCount, addedChatCount };
+  return { state: written, addedTxCount, addedChatCount };
 }
 
 export function importBatchCsvTransactions(

@@ -1,7 +1,7 @@
 /**
  * The one place that trims and merges couple-chat messages and time capsules ("keep the latest 60").
  * Pure TypeScript, no React / Expo / Supabase. Every local write and every cloud write-back goes through here
- * (src/data/bookkeeping.ts, src/data/life-gamification.ts, and the partner sync-code merge in core/bookkeeping.ts).
+ * (src/data/bookkeeping.ts, src/data/life-gamification.ts, and the partner sync-code merge in core/bookkeeping-merge.ts).
  *
  * Rules
  * - Two lists merge by id: union, one entry per id; on the same id the FIRST list (local) wins.
@@ -65,7 +65,8 @@ function compareCapsules(a: CapsuleLike, b: CapsuleLike): number {
   );
 }
 
-type Trimmed<T> = { items: T[]; dropped: number };
+/** `dropped` = how many were cut; `droppedIds` = which ones (the cleared count only counts those the device already held). */
+type Trimmed<T> = { items: T[]; dropped: number; droppedIds: string[] };
 
 /** Drops the oldest non-seed entries beyond `keep`; survivors and seeds stay where they were. */
 function trimOldest<T extends { id: string }>(
@@ -79,10 +80,14 @@ function trimOldest<T extends { id: string }>(
     if (hasId(item) && !isSeed(item.id)) realIndexes.push(index);
   });
   const excess = realIndexes.length - keep;
-  if (excess <= 0) return { items: [...items], dropped: 0 };
+  if (excess <= 0) return { items: [...items], dropped: 0, droppedIds: [] };
   const oldestFirst = [...realIndexes].sort((i, j) => compare(items[i]!, items[j]!) || i - j);
   const cut = new Set(oldestFirst.slice(0, excess));
-  return { items: items.filter((_, index) => !cut.has(index)), dropped: excess };
+  return {
+    items: items.filter((_, index) => !cut.has(index)),
+    dropped: excess,
+    droppedIds: [...cut].map((index) => items[index]!.id),
+  };
 }
 
 /** Local write: keep the newest KEEP_LATEST chat messages (seeds excluded), stored order unchanged. */
@@ -121,7 +126,7 @@ export function mergeChats<T extends ChatLike>(local: readonly T[], incoming: re
   const { seeds, real } = mergeById(local, incoming, isSeedChatId);
   real.sort(compareChats);
   const trimmed = trimOldest(real, isSeedChatId, compareChats, KEEP_LATEST);
-  return { items: [...seeds, ...trimmed.items], dropped: trimmed.dropped };
+  return { items: [...seeds, ...trimmed.items], dropped: trimmed.dropped, droppedIds: trimmed.droppedIds };
 }
 
 /** Capsules: merged capsules newest first (the order they are stored in), then the local seeds. */
@@ -129,7 +134,7 @@ export function mergeCapsules<T extends CapsuleLike>(local: readonly T[], incomi
   const { seeds, real } = mergeById(local, incoming, isSeedCapsuleId);
   real.sort(compareCapsules);
   const trimmed = trimOldest(real, isSeedCapsuleId, compareCapsules, KEEP_LATEST);
-  return { items: [...trimmed.items.reverse(), ...seeds], dropped: trimmed.dropped };
+  return { items: [...trimmed.items.reverse(), ...seeds], dropped: trimmed.dropped, droppedIds: trimmed.droppedIds };
 }
 
 /**
@@ -146,7 +151,17 @@ export function hasChatBeenCleared(count: ChatClearedCount): boolean {
 }
 
 /**
- * The count after a write that dropped `dropped` non-seed messages.
+ * How many of the dropped messages the device already held before this operation. Only these count toward the cleared
+ * number N: a message that arrived and was cut in the same operation (an older part of a pasted sync code, or a first
+ * cloud pull) was never on this device, so it neither raises N nor turns it into "unknown".
+ */
+export function countHeldDropped(heldBefore: readonly { id: string }[] | undefined, droppedIds: readonly string[]): number {
+  const held = new Set((heldBefore ?? []).filter(hasId).map((m) => m.id));
+  return droppedIds.reduce((n, id) => (held.has(id) ? n + 1 : n), 0);
+}
+
+/**
+ * The count after a write that cleared `dropped` non-seed messages the device already held (see countHeldDropped).
  * `hadNoHistory`: before this write the device held no real message, so every message it ever had is in the list and
  * "nothing recorded" can safely start from 0. With older history and no record, the count stays unknown (null once a clear
  * happens), never 0.
@@ -170,10 +185,11 @@ export function keepLatestChats<M extends ChatLike, S extends ChatStateLike<M>>(
 ): S {
   const messages = next.chatMessages;
   if (!Array.isArray(messages)) return next;
-  const { items, dropped } = trimChats(messages);
+  const { items, dropped, droppedIds } = trimChats(messages);
+  const cleared = countHeldDropped(prevMessages, droppedIds);
   const hadNoHistory = !(prevMessages ?? []).some((m) => hasId(m) && !isSeedChatId(m.id));
   const hasReal = items.some((m) => hasId(m) && !isSeedChatId(m.id));
-  const count = nextChatClearedCount(next.chatClearedCount, dropped, hadNoHistory && (hasReal || dropped > 0));
+  const count = nextChatClearedCount(next.chatClearedCount, cleared, hadNoHistory && hasReal);
   if (dropped === 0 && count === next.chatClearedCount) return next;
   const out: S = { ...next, chatMessages: items };
   if (count === undefined) delete out.chatClearedCount;

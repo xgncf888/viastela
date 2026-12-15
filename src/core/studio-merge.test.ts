@@ -1,6 +1,7 @@
 import { describe, expect, test } from '@jest/globals';
 
 import {
+  countHeldDropped,
   hasChatBeenCleared,
   isSeedCapsuleId,
   isSeedChatId,
@@ -214,10 +215,33 @@ describe('the cleared count', () => {
 });
 
 describe('keepLatestChats', () => {
-  test('65 into an empty device: 60 stay, N = 5', () => {
+  test('65 into an empty device (a first cloud pull): 60 stay, none of the cut ones were held, so N does not move', () => {
     const out = keepLatestChats<Chat, State>([], { chatMessages: chats(0, 65) });
     expect(out.chatMessages).toHaveLength(60);
-    expect(out.chatClearedCount).toBe(5);
+    expect(out.chatClearedCount).toBe(0);
+    expect(hasChatBeenCleared(out.chatClearedCount)).toBe(false);
+  });
+  test('only the cut messages the device held before count: 60 held, 63 written -> 3', () => {
+    const before = chats(0, 60);
+    const out = keepLatestChats<Chat, State>(before, { chatMessages: chats(0, 63), chatClearedCount: 0 });
+    expect(out.chatClearedCount).toBe(3);
+  });
+  test('a cut message that was never held neither counts nor makes N unknown', () => {
+    const before = chats(10, 70);
+    const out = keepLatestChats<Chat, State>(before, { chatMessages: [...chats(0, 10), ...before] });
+    expect(out.chatMessages).toHaveLength(60);
+    expect(out.chatClearedCount).toBeUndefined();
+  });
+  test('countHeldDropped counts ids that were in the list before', () => {
+    expect(countHeldDropped([{ id: 'a' }, { id: 'b' }], ['a', 'x', 'b'])).toBe(2);
+    expect(countHeldDropped(undefined, ['a'])).toBe(0);
+  });
+  test('the ms stamp in the id is compared before the id string (capsules, same day)', () => {
+    const early = { id: 'cap-9999999999-aaa', createdDay: '2026-12-01' };
+    const late = { id: 'cap-1766000000000-aaa', createdDay: '2026-12-01' };
+    expect(ids(mergeCapsules([early], [late]).items)).toEqual([late.id, early.id]);
+    const many = [early, ...Array.from({ length: 60 }, (_, i) => ({ id: `cap-${1766000000000 + i}-bb${i}`, createdDay: '2026-12-01' }))];
+    expect(ids(trimCapsules(many).items)).not.toContain(early.id);
   });
   test('old data (65, no record): 60 stay and the count is unknown, not 5', () => {
     const before = chats(0, 65);
