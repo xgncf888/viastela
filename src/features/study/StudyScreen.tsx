@@ -5,10 +5,12 @@ import {
   computeKnowledgeGraphStats,
   readKnowledgeGraphState,
 } from '@/core/knowledge-graph-corner';
-import { computeLocalDay, formatMonthDay } from '@/core/local-day';
+import { computeLocalDay } from '@/core/local-day';
 import { studyDetail, studyRecordsOnDay } from '@/core/study';
 import { incrementOrAddTimeBlock } from '@/data/time-block-tracker';
 import { openRecordSheet } from '@/features/record/record-sheet-store';
+import { RecordEmpty } from '@/features/record/RecordEmpty';
+import { recordEmptyView } from '@/features/record/record-empty-view';
 import { useLayoutClass, useShellInset } from '@/ui/chrome';
 import { useStudy } from '@/features/study/StudyProvider';
 import { excludePending } from '@/features/weight/weight-copy';
@@ -198,9 +200,15 @@ export function StudyScreen() {
                     ))}
                   </Stack>
                 ) : (
-                  <Text variant="caption" tone="muted">
-                    {t(`${formatMonthDay(localDay)} 暂无单独记录，在下方书页第 4 页盖下「已阅藏书印」也会自动记入 +25 分钟。`, 'Stamping a chapter as Read on Page 4 automatically logs +25m.')}
-                  </Text>
+                  <RecordEmpty
+                    kind="study"
+                    view={recordEmptyView({
+                      ready: study.ready,
+                      loadError: study.loadError,
+                      totalCount: countedStudy.length,
+                      todayCount: todayStudy.length,
+                    })}
+                  />
                 )}
               </Stack>
             </Card>

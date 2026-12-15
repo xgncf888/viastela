@@ -71,4 +71,13 @@ describe('one-tap zero-friction user flow engine', () => {
     expect(ONE_TAP_FOCUS_PRESETS.length).toBeGreaterThanOrEqual(4);
     expect(ONE_TAP_WORKOUT_PRESETS.length).toBeGreaterThanOrEqual(4);
   });
+
+  it('workout preset labels carry no emoji, and the repetition count is written 「N 次」', () => {
+    const emoji = /\p{Extended_Pictographic}|\p{Emoji_Presentation}/u;
+    for (const preset of ONE_TAP_WORKOUT_PRESETS) {
+      expect(preset.labelZh).not.toMatch(emoji);
+      expect(preset.labelEn).not.toMatch(emoji);
+      expect(preset.labelZh).toMatch(/\d+ 次$/);
+    }
+  });
 });

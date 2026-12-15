@@ -511,16 +511,20 @@ export function WearableSyncHub({
                 tone={telemetry.activeCaloriesKcal !== null ? 'exec' : 'neutral'}
               />
             </Row>
-            <Text variant="heading" style={styles.bigMono}>
-              {telemetry.activeCaloriesKcal !== null
-                ? `${telemetry.activeCaloriesKcal} kcal`
-                : '暂无同步数据'}
-            </Text>
-            <Text variant="caption" tone="muted">
-              {telemetry.steps !== null || telemetry.workoutMinutes !== null
-                ? `步数 ${(telemetry.steps ?? 0).toLocaleString('en-US')} 步 · 运动 ${telemetry.workoutMinutes ?? 0} 分钟`
-                : '可通过 Intervals.icu 云端或 iOS「苹果健康」快捷指令自动传入'}
-            </Text>
+            {telemetry.activeCaloriesKcal === null && telemetry.steps === null && telemetry.workoutMinutes === null ? (
+              <View testID="empty-sync">
+                <Text variant="muted">{t('还没有同步数据', 'No synced data yet')}</Text>
+              </View>
+            ) : (
+              <>
+                <Text variant="heading" style={styles.bigMono}>
+                  {telemetry.activeCaloriesKcal !== null ? `${telemetry.activeCaloriesKcal} kcal` : '—'}
+                </Text>
+                <Text variant="caption" tone="muted">
+                  {`步数 ${(telemetry.steps ?? 0).toLocaleString('en-US')} 步 · 运动 ${telemetry.workoutMinutes ?? 0} 分钟`}
+                </Text>
+              </>
+            )}
           </View>
         </View>
 
