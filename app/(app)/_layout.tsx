@@ -50,6 +50,8 @@ export default function AppLayout() {
               <Tabs.Screen name="me" />
               <Tabs.Screen name="studio" />
               <Tabs.Screen name="reminders" options={{ href: null }} />
+              {/* Hidden: no entry in AppShell. Not href:null — in SDK 58 that marks the tab hidden and a direct visit redirects to /. */}
+              <Tabs.Screen name="review" />
             </Tabs>
     </AppShell>
   );
