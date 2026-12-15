@@ -1,6 +1,6 @@
 import { createElement, useState, type ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, Text as AxisText, View, type TextStyle } from 'react-native';
-import Svg, { Circle, Line, Polyline } from 'react-native-svg';
+import Svg, { Circle, Line, Polyline } from './native-svg';
 
 import {
   chartDecorations,
