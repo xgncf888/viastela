@@ -91,6 +91,13 @@ async function install(page: Page, state: State): Promise<void> {
     }
 
     if (!url.includes(':54321')) {
+      // No real internet: anything that is not this machine's own server (127.0.0.1 / localhost) gets an empty,
+      // fixed answer, so the /browser search always ends the same way, online or offline.
+      const target = new URL(url);
+      if (/^https?:$/.test(target.protocol) && target.hostname !== '127.0.0.1' && target.hostname !== 'localhost') {
+        await route.fulfill({ status: 200, headers: cors, body: target.hostname === 'export.arxiv.org' ? '<feed></feed>' : '{}' });
+        return;
+      }
       await route.continue();
       return;
     }
@@ -250,7 +257,12 @@ const MODULES: Module[] = [
     write: async (page, marker) => {
       await page.getByPlaceholder(/^输入论文名/).fill('DeepSeek-R1');
       await page.getByRole('button', { name: '立即执行搜索' }).click();
-      await page.getByText('📌 一键收录进我的知识图谱 (+15m)').first().click();
+      // Wait until the search results have rendered. The curated arXiv paper is not in the initial local list;
+      // it only appears once the search has finished.
+      await expect(page.getByText(/^📄 ArXiv:2501\.12948/).first()).toBeVisible();
+      // Pick the local chapter by its own title, not by position: 收录 then stores 「浏览器研读: AI-109 · …」.
+      await page.getByText(/^AI-109 · DeepSeek-R1 怎么学会/).click();
+      await page.getByText('📌 一键收录进我的知识图谱 (+15m)', { exact: true }).click();
       await expect.poll(() => storageHas(page, marker), 'A\u2019s marker is stored on the device').toBe(true);
     },
   },
