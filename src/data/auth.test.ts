@@ -375,3 +375,39 @@ describe('leaveDeviceSession: push before sign-out, never clear unsynced data si
     expect(calls).toEqual(['flush:user-a', 'count:user-a', 'auth.signOut', 'cleanup:user-a']);
   });
 });
+
+describe('countSignOutPending: a source that cannot count is unknown (1), never 0', () => {
+  test('a source whose count rejects adds 1 to the others', async () => {
+    const offs = [
+      registerSignOutPending({
+        pendingCount: async () => {
+          throw new Error('storage down');
+        },
+        flush: async () => undefined,
+      }),
+      registerSignOutPending({ pendingCount: async () => 2, flush: async () => undefined }),
+    ];
+    try {
+      await expect(countSignOutPending('user-a')).resolves.toBe(3);
+      await expect(countSignOutPending(null)).resolves.toBe(3);
+    } finally {
+      for (const off of offs) off();
+    }
+  });
+
+  test('a failing count blocks sign-out instead of looking safe', async () => {
+    const off = registerSignOutPending({
+      pendingCount: async () => {
+        throw new Error('storage down');
+      },
+      flush: async () => undefined,
+    });
+    const authSignOut = jest.fn(async () => undefined);
+    try {
+      await expect(leaveDeviceSession('user-a', authSignOut)).resolves.toEqual({ status: 'blocked', pending: 1 });
+      expect(authSignOut).not.toHaveBeenCalled();
+    } finally {
+      off();
+    }
+  });
+});

@@ -18,6 +18,7 @@ import { currentOrigin, oauthRedirectTo, type OAuthProvider } from './oauth';
 import { clearQuoteCache } from './quoteCache';
 import { clearRecordOutbox } from './record-outbox';
 import { clearServiceWorkerRuntimeCache } from './runtime-cache';
+import { isStudioOutboxKeyToClear, SIGN_OUT_CLEARED_KEYS } from './studio-storage-keys';
 
 export type AuthSession = {
   userId: string;
@@ -70,7 +71,7 @@ export function registerSignOutPending(source: SignOutPendingSource): () => void
 
 export async function countSignOutPending(userId: string | null): Promise<number> {
   const counts = await Promise.all(
-    [...signOutPendingSources].map((source) => source.pendingCount(userId).catch(() => 0)),
+    [...signOutPendingSources].map((source) => source.pendingCount(userId).catch(() => 1)),
   );
   return counts.reduce((sum, value) => sum + value, 0);
 }
@@ -504,6 +505,12 @@ export async function clearLocalModeData(): Promise<void> {
       localStorage.removeItem('viastela.local_mode');
       localStorage.removeItem('viastela.desktop.signed_out');
       localStorage.removeItem(LEGACY_STANDALONE_DB_KEY);
+      // Same list as the sign-out clear, even when no cleanup is registered (signed-in layout never mounted).
+      for (const key of SIGN_OUT_CLEARED_KEYS) localStorage.removeItem(key);
+      for (let idx = localStorage.length - 1; idx >= 0; idx -= 1) {
+        const key = localStorage.key(idx);
+        if (key && isStudioOutboxKeyToClear(key, null)) localStorage.removeItem(key);
+      }
       const keys = new Set([
         supabaseAuthStorageKey(configuredSupabaseUrl()),
         supabaseAuthStorageKey('http://127.0.0.1:54321'),

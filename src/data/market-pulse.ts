@@ -16,11 +16,13 @@ import {
   toTencentMinuteCode,
 } from '@/core/market-pulse';
 
-const WATCHLIST_KEY = 'viastela.market.watchlist.v1';
+import { ACCOUNT_DATA_KEYS } from './studio-storage-keys';
+
+const WATCHLIST_KEY = ACCOUNT_DATA_KEYS.marketWatchlist;
 const CACHE_KEY = 'viastela.market.quotes.v1';
 const COLOR_CONV_KEY = 'viastela.market.color_convention.v1';
 const INTERVAL_KEY = 'viastela.market.refresh_sec.v1';
-const FINNHUB_KEY = 'viastela.market.finnhub_key.v1';
+const FINNHUB_KEY = ACCOUNT_DATA_KEYS.marketFinnhubKey;
 
 export function readColorConvention(): ColorConvention {
   try {

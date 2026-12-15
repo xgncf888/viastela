@@ -1,3 +1,5 @@
+import { resetKnowledgeGraphState } from '@/core/knowledge-graph-corner';
+
 import type { SignOutPendingSource } from './auth';
 import {
   applyRemoteBookkeepingState,
@@ -40,9 +42,11 @@ import {
   applyRemoteTimeBlocks,
   readMasteryGoals,
   readTimeBlocks,
+  resetActiveTimer,
   resetMasteryGoals,
   resetTimeBlocks,
 } from './time-block-tracker';
+import { resetTimePricingConfig } from './time-pricing';
 
 let initialized = false;
 
@@ -77,6 +81,11 @@ export function ensureStudioSyncRegistered(): void {
     readHabits: readDailyHabits,
     applyHabits: applyRemoteDailyHabits,
     resetHabits: resetDailyHabits,
+    resetActiveTimer,
+    resetAccountData: () => {
+      resetTimePricingConfig();
+      resetKnowledgeGraphState();
+    },
   });
 }
 

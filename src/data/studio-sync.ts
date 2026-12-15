@@ -38,7 +38,7 @@ import type { Json } from './database.types';
 import { liveRows } from './live-rows';
 import { localStore } from './local-store';
 import { createPersistedStoreBus, type PersistedStoreListener } from './persisted-store';
-import { STUDIO_OUTBOX_PREFIX, STUDIO_OWNER_KEY } from './studio-storage-keys';
+import { SIGN_OUT_CLEARED_KEYS, STUDIO_OUTBOX_PREFIX, STUDIO_OWNER_KEY } from './studio-storage-keys';
 
 export type StudioSyncStatus = {
   mode: 'local' | 'synced' | 'syncing' | 'offline-queued';
@@ -132,6 +132,10 @@ type StudioStateAccessors = {
   readHabits: () => HabitItem[];
   applyHabits: (next: HabitItem[]) => void;
   resetHabits: () => void;
+  /** The running timer is local only (not synced) but belongs to the account. */
+  resetActiveTimer: () => void;
+  /** In-memory copies of the other per-account tools (time pricing, knowledge graph). */
+  resetAccountData: () => void;
 };
 
 let registeredAccessors: StudioStateAccessors | null = null;
@@ -237,6 +241,8 @@ function resetAllLocalStudioStores(): void {
     registeredAccessors.resetMilestones();
     registeredAccessors.resetOkrs();
     registeredAccessors.resetHabits();
+    registeredAccessors.resetActiveTimer();
+    registeredAccessors.resetAccountData();
   } finally {
     applyingRemotePatch = false;
   }
@@ -940,23 +946,13 @@ export async function clearStudioOnSignOut(userId?: string | null): Promise<void
   await writeStoredOwner(null);
   updateStatus({ mode: 'local', pendingCount: 0, lastSyncedAt: null });
   try {
-    if (typeof localStorage !== 'undefined') {
-      if (userId) {
-        localStorage.removeItem(outboxKey(userId));
-      } else {
-        for (let idx = localStorage.length - 1; idx >= 0; idx -= 1) {
-          const k = localStorage.key(idx);
-          if (k && k.startsWith(OUTBOX_PREFIX)) localStorage.removeItem(k);
-        }
-      }
-    }
+    // Memory is back to the defaults above; now the stored copies go, from the same list the key sweep uses
+    // (studio-storage-keys.ts). The resets' own mirror writes were queued before this point, so they land first.
+    // The outbox: this account's only (every account's with no user id).
+    const keys = [...SIGN_OUT_CLEARED_KEYS, ...(userId ? [outboxKey(userId)] : await storedOutboxKeys())];
+    if (typeof localStorage !== 'undefined') for (const k of keys) localStorage.removeItem(k);
     const store = await localStore();
-    if (userId) {
-      await store.removeItem(outboxKey(userId));
-    } else {
-      const keys = await store.getAllKeys();
-      await Promise.all(keys.filter((k) => k.startsWith(OUTBOX_PREFIX)).map((k) => store.removeItem(k)));
-    }
+    await Promise.all(keys.map((k) => store.removeItem(k)));
   } catch {
     // Ignore storage clear errors during sign-out
   }

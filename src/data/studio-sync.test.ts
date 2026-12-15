@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 
+import { buildDefaultKnowledgeState, readKnowledgeGraphState, writeKnowledgeGraphState } from '@/core/knowledge-graph-corner';
+
 import {
   addLedgerTransaction,
   readBookkeepingState,
@@ -23,7 +25,9 @@ import {
 } from './studio-sync';
 import { ensureStudioSignOutHookRegistered, setStudioSignOutLoaderForTests } from './studio-sign-out-hook';
 import { ensureStudioSyncRegistered, studioSignOut } from './studio-sync-registry';
-import { addTimeBlock, readTimeBlocks } from './time-block-tracker';
+import { ACCOUNT_DATA_KEYS, SIGN_OUT_CLEARED_KEYS, STUDIO_OUTBOX_PREFIX } from './studio-storage-keys';
+import { addTimeBlock, readActiveTimer, readTimeBlocks, writeActiveTimer } from './time-block-tracker';
+import { readTimePricingConfig, writeTimePricingConfig } from './time-pricing';
 
 type RowMap = Record<string, Record<string, unknown>[]>;
 
@@ -438,5 +442,54 @@ describe('studio-sync bidirectional cloud sync & offline outbox', () => {
     // Only the request already on the wire went out (the server got it before the drop: counts as synced).
     expect(sentWrites).toHaveLength(1);
     expect(await readStudioOutbox('user-alpha')).toEqual([]);
+  });
+});
+
+describe('real Studio clear (chunk loaded): the running timer and the other account data go too', () => {
+  const PRESERVED = ['viastela.locale.v1', 'viastela.theme_mode.v4', 'viastela.market.quotes.v1'];
+  const OPS = JSON.stringify([{ kind: 'upsert_tx' }]);
+  let store = createMemoryLocalStore();
+
+  beforeEach(() => {
+    store = createMemoryLocalStore();
+    setLocalStoreForTests(store);
+    ensureStudioSyncRegistered();
+  });
+  afterEach(() => {
+    setLocalStoreForTests(null);
+  });
+
+  test('a running timer, time pricing and the knowledge graph are reset in memory; the stored keys and only this account\'s outbox are removed', async () => {
+    writeActiveTimer({ ...readActiveTimer(), isRunning: true, startedAtMs: 1_000, title: 'A 的计时' });
+    writeTimePricingConfig({ monthlyNetIncomeCny: 12_345 });
+    const graph = buildDefaultKnowledgeState();
+    writeKnowledgeGraphState({ ...graph, installedPackIds: ['pack-of-a'] });
+    for (const key of Object.values(ACCOUNT_DATA_KEYS)) await store.setItem(key, '{"made":"up"}');
+    await store.setItem(STUDIO_OUTBOX_PREFIX + 'user-alpha', OPS);
+    await store.setItem(STUDIO_OUTBOX_PREFIX + 'user-beta', OPS);
+    for (const key of PRESERVED) await store.setItem(key, 'kept');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    await clearStudioOnSignOut('user-alpha');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(readActiveTimer().isRunning).toBe(false);
+    expect(readActiveTimer().title).not.toBe('A 的计时');
+    expect(readTimePricingConfig().monthlyNetIncomeCny).not.toBe(12_345);
+    expect(readKnowledgeGraphState().installedPackIds).not.toContain('pack-of-a');
+    const keys = [...(await store.getAllKeys())];
+    expect(keys.filter((key) => SIGN_OUT_CLEARED_KEYS.includes(key))).toEqual([]);
+    expect(keys).not.toContain(STUDIO_OUTBOX_PREFIX + 'user-alpha');
+    expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-beta')).toBe(OPS);
+    for (const key of PRESERVED) expect(await store.getItem(key)).toBe('kept');
+  });
+
+  test('with no user id (local mode, no session) every outbox goes', async () => {
+    await store.setItem(STUDIO_OUTBOX_PREFIX + 'user-alpha', OPS);
+    await store.setItem(STUDIO_OUTBOX_PREFIX + 'user-beta', OPS);
+
+    await clearStudioOnSignOut(null);
+
+    expect([...(await store.getAllKeys())].filter((key) => key.startsWith(STUDIO_OUTBOX_PREFIX))).toEqual([]);
   });
 });

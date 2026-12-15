@@ -1,5 +1,19 @@
+const fs = require('node:fs');
+
 const expo = require('eslint-config-expo/flat');
 const noRawDesignValues = require('./eslint/no-raw-design-values');
+
+/**
+ * The keys sign-out clears are spelled in one file only. The selector is built from that file's own
+ * 'viastela.*' literals, so adding a key there extends the rule; prefix match, so 'viastela.studio-outbox.v1.' + id
+ * and longer spellings are caught too.
+ */
+const STUDIO_KEYS_FILES = ['src/data/studio-storage-keys.ts'];
+const studioKeyLiterals = STUDIO_KEYS_FILES.flatMap((file) =>
+  [...fs.readFileSync(require.resolve('./' + file), 'utf8').matchAll(/'(viastela\.[^']+)'/g)].map((match) => match[1]),
+);
+const studioKeyRegex = '/^(' + studioKeyLiterals.map((key) => key.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('|') + ')/';
+const studioKeyMessage = 'Account storage keys live in ' + STUDIO_KEYS_FILES.join(', ') + ' only (sign-out clears that list). Import the constant.';
 
 const coreImports = {
   paths: [
@@ -9,7 +23,12 @@ const coreImports = {
   ],
   patterns: [
     {
-      group: ['@/ui', '@/ui/*', '@/data', '@/data/*', '@/features', '@/features/*', 'expo', 'expo-*', '@supabase/*'],
+      group: ['@/ui', '@/ui/*', '@/features', '@/features/*', 'expo', 'expo-*', '@supabase/*'],
+      message: 'src/core cannot depend on UI, data, features, Expo, or Supabase.',
+    },
+    {
+      // One exception: studio-storage-keys is the sign-out key list (constants only, no imports), read by core too.
+      regex: '^@/data(/(?!studio-storage-keys$).*)?$',
       message: 'src/core cannot depend on UI, data, features, Expo, or Supabase.',
     },
   ],
@@ -31,6 +50,17 @@ module.exports = [
       'ios/**',
       'android/**',
     ],
+  },
+  {
+    files: ['app/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}'],
+    ignores: [...STUDIO_KEYS_FILES, '**/*.test.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        { selector: 'Literal[value=' + studioKeyRegex + ']', message: studioKeyMessage },
+        { selector: 'TemplateElement[value.raw=' + studioKeyRegex + ']', message: studioKeyMessage },
+      ],
+    },
   },
   {
     files: ['app/**/*.{ts,tsx}', 'src/features/**/*.{ts,tsx}'],

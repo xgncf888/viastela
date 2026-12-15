@@ -234,3 +234,8 @@ export function readActiveTimer(): ActiveTimerSession {
 export function writeActiveTimer(session: ActiveTimerSession): void {
   activeTimerStore.write(session);
 }
+
+/** Sign-out: the next account on this device starts with no timer running. */
+export function resetActiveTimer(): void {
+  activeTimerStore.write(DEFAULT_TIMER);
+}

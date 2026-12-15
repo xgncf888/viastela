@@ -113,11 +113,6 @@ export async function pendingRecordOps(userId: string | null): Promise<PendingRe
   return pending;
 }
 
-export async function countRecordOutbox(userId: string | null): Promise<number> {
-  const { keys, unknown } = await pendingRecordOps(userId);
-  return keys.size + unknown;
-}
-
 export async function saveOutboxWeight(userId: string, record: WeightRecord, startedAtEpoch?: number): Promise<void> {
   await mutateRecordOutbox(
     userId,

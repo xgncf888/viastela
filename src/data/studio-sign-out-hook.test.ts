@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
-import { clearLocalModeData, leaveDeviceSession } from './auth';
+import { clearLocalModeData, countSignOutPending, leaveDeviceSession } from './auth';
 import { createMemoryLocalStore, setLocalStoreForTests, type LocalStore } from './local-store';
 import {
   ensureStudioSignOutHookRegistered,
   isStudioPendingUnknown,
   setStudioSignOutLoaderForTests,
 } from './studio-sign-out-hook';
-import { STUDIO_FIXED_KEYS, STUDIO_OUTBOX_PREFIX } from './studio-storage-keys';
+import { ACCOUNT_DATA_KEYS, SIGN_OUT_CLEARED_KEYS, STUDIO_OUTBOX_PREFIX } from './studio-storage-keys';
 import type { StudioSignOutImpl } from './studio-sync-registry';
 
 /** Studio's chunk is on demand; sign-out must stay safe when it is late or never arrives. */
@@ -28,11 +28,26 @@ function stubImpl(overrides: Partial<StudioSignOutImpl> = {}): StudioSignOutImpl
   };
 }
 
-async function seedStudioData(outbox = OPS): Promise<void> {
-  for (const key of STUDIO_FIXED_KEYS) await store.setItem(key, '{"made":"up"}');
-  await store.setItem(STUDIO_OUTBOX_PREFIX + 'user-alpha', outbox);
+/** Device preferences and the market quote cache: not account data, sign-out keeps them. */
+const PRESERVED = [
+  'viastela.locale.v1',
+  'viastela.theme_mode.v4',
+  'viastela.market.quotes.v1',
+  'viastela.market.color_convention.v1',
+  'viastela.market.refresh_sec.v1',
+];
+/** What a sign-out of user-alpha must leave: the preferences and the other account's unsynced queue. */
+const LEFT_AFTER_ALPHA = [...PRESERVED, STUDIO_OUTBOX_PREFIX + 'user-beta'].sort();
+
+async function seedStudioData(outbox: string | null = OPS): Promise<void> {
+  for (const key of SIGN_OUT_CLEARED_KEYS) await store.setItem(key, '{"made":"up"}');
+  if (outbox !== null) await store.setItem(STUDIO_OUTBOX_PREFIX + 'user-alpha', outbox);
   await store.setItem(STUDIO_OUTBOX_PREFIX + 'user-beta', OPS);
-  await store.setItem('viastela.locale.v1', 'en');
+  for (const key of PRESERVED) await store.setItem(key, 'kept');
+}
+
+async function keysLeft(): Promise<string[]> {
+  return [...(await store.getAllKeys())].sort();
 }
 
 describe('Studio sign-out hook (chunk not loaded)', () => {
@@ -79,6 +94,42 @@ describe('Studio sign-out hook (chunk not loaded)', () => {
     expect(authSignOut).not.toHaveBeenCalled();
   });
 
+  for (const stored of ['{}', 'null', '42', '"text"', '{"kind":"upsert_tx"}']) {
+    test('a stored queue that is valid JSON but not a list (' + stored + ') is unknown: counts 1, flagged', async () => {
+      setStudioSignOutLoaderForTests(async () => {
+        throw new Error('Loading chunk failed');
+      });
+      await seedStudioData(stored);
+
+      await expect(countSignOutPending('user-alpha')).resolves.toBe(1);
+      expect(isStudioPendingUnknown()).toBe(true);
+    });
+  }
+
+  test('a stored empty list is a real 0, not unknown', async () => {
+    setStudioSignOutLoaderForTests(async () => {
+      throw new Error('Loading chunk failed');
+    });
+    await seedStudioData('[]');
+
+    await expect(countSignOutPending('user-alpha')).resolves.toBe(0);
+    expect(isStudioPendingUnknown()).toBe(false);
+  });
+
+  test("without the chunk, a sign-out with nothing pending clears this account's outbox and data keys only: another account's outbox stays", async () => {
+    setStudioSignOutLoaderForTests(async () => {
+      throw new Error('Loading chunk failed');
+    });
+    await seedStudioData('[]');
+
+    const result = await leaveDeviceSession('user-alpha', async () => undefined);
+
+    expect(result).toEqual({ status: 'signed-out' });
+    expect(await keysLeft()).toEqual(LEFT_AFTER_ALPHA);
+    expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-beta')).toBe(OPS);
+    for (const key of Object.values(ACCOUNT_DATA_KEYS)) expect(await store.getItem(key)).toBeNull();
+  });
+
   test('「仍然退出」 without the chunk drops the outbox and clears every Studio key, and only those', async () => {
     setStudioSignOutLoaderForTests(async () => {
       throw new Error('Loading chunk failed');
@@ -90,7 +141,7 @@ describe('Studio sign-out hook (chunk not loaded)', () => {
 
     expect(result).toEqual({ status: 'signed-out' });
     expect(authSignOut).toHaveBeenCalledTimes(1);
-    expect([...(await store.getAllKeys())]).toEqual(['viastela.locale.v1']);
+    expect(await keysLeft()).toEqual(LEFT_AFTER_ALPHA);
   });
 
   test('a chunk that never answers: N still comes from storage within the sign-out budget, and the keys go before it loads', async () => {
@@ -107,7 +158,7 @@ describe('Studio sign-out hook (chunk not loaded)', () => {
     const left = leaveDeviceSession('user-alpha', authSignOut, { discardPending: true });
     await jest.advanceTimersByTimeAsync(30_000);
     expect(await left).toEqual({ status: 'signed-out' });
-    expect([...(await store.getAllKeys())]).toEqual(['viastela.locale.v1']);
+    expect(await keysLeft()).toEqual(LEFT_AFTER_ALPHA);
   });
 
   test('a chunk that is still downloading when sign-out starts is waited for (within the budget) and its real push and count are used', async () => {
@@ -154,13 +205,27 @@ describe('Studio sign-out hook (chunk not loaded)', () => {
     expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(OPS);
   });
 
+  test('with the chunk loaded, a count that throws is unknown: 1, never 0', async () => {
+    setStudioSignOutLoaderForTests(async () =>
+      stubImpl({
+        pendingCount: async () => {
+          throw new Error('outbox unreadable');
+        },
+      }),
+    );
+    await Promise.resolve();
+
+    await expect(countSignOutPending('user-alpha')).resolves.toBe(1);
+    expect(isStudioPendingUnknown()).toBe(true);
+  });
+
   test('local-mode 「清除」 (clearLocalModeData) runs the same cleanup: the Studio keys go before the chunk is in', async () => {
     await seedStudioData();
 
     await clearLocalModeData();
 
     const keys = [...(await store.getAllKeys())];
-    expect(keys.filter((key) => STUDIO_FIXED_KEYS.includes(key) || key.startsWith(STUDIO_OUTBOX_PREFIX))).toEqual([]);
-    expect(keys).toContain('viastela.locale.v1');
+    expect(keys.filter((key) => SIGN_OUT_CLEARED_KEYS.includes(key) || key.startsWith(STUDIO_OUTBOX_PREFIX))).toEqual([]);
+    for (const key of PRESERVED) expect(keys).toContain(key);
   });
 });

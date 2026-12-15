@@ -4,7 +4,7 @@ import { closeAccountWrites, reopenAccountWrites } from './account-writes';
 import { createMemoryLocalStore, setLocalStoreForTests } from './local-store';
 import {
   clearRecordOutbox,
-  countRecordOutbox,
+  pendingRecordOps,
   readRecordOutbox,
   recordOutboxEpoch,
   removeOutboxStudyRecord,
@@ -15,6 +15,12 @@ import {
   saveOutboxWeight,
   subscribeRecordOutbox,
 } from './record-outbox';
+
+/** Outbox changes by op key plus 1 per unreadable queue, through pendingRecordOps (what sign-out reads). */
+async function outboxCount(userId: string | null): Promise<number> {
+  const { keys, unknown } = await pendingRecordOps(userId);
+  return keys.size + unknown;
+}
 
 describe('data/record-outbox', () => {
   beforeEach(() => {
@@ -98,13 +104,13 @@ describe('data/record-outbox', () => {
     await saveOutboxWeight('user-a', weight('w-a1'));
     await saveOutboxWeight('user-a', weight('w-a2'));
     await saveOutboxWeight('user-b', weight('w-b1'));
-    expect(await countRecordOutbox('user-a')).toBe(2);
-    expect(await countRecordOutbox('user-b')).toBe(1);
-    expect(await countRecordOutbox('user-c')).toBe(0);
-    expect(await countRecordOutbox(null)).toBe(3);
+    expect(await outboxCount('user-a')).toBe(2);
+    expect(await outboxCount('user-b')).toBe(1);
+    expect(await outboxCount('user-c')).toBe(0);
+    expect(await outboxCount(null)).toBe(3);
     expect(changes.length).toBeGreaterThanOrEqual(3);
     await clearRecordOutbox('user-a');
-    expect(await countRecordOutbox(null)).toBe(1);
+    expect(await outboxCount(null)).toBe(1);
     unsubscribe();
   });
 
@@ -122,7 +128,7 @@ describe('data/record-outbox', () => {
     const removing = removeOutboxWeight('user-a', 'w-1');
     await clearRecordOutbox('user-a');
     await removing;
-    expect(await countRecordOutbox('user-a')).toBe(0);
+    expect(await outboxCount('user-a')).toBe(0);
   });
   describe('late enqueue is dropped, never written', () => {
     const day = {
@@ -141,19 +147,19 @@ describe('data/record-outbox', () => {
       await saveOutboxTrainingSet('user-a', { id: 't', exercise: '深蹲', reps: 5, weightKg: 20, bandLevel: null, ...day });
       await saveOutboxStudyRecord('user-a', { id: 's', topic: '测试', durationMinutes: 10, note: null, ...day });
       reopenAccountWrites();
-      await expect(countRecordOutbox('user-a')).resolves.toBe(0);
+      await expect(outboxCount('user-a')).resolves.toBe(0);
     });
 
     it('when the outbox was cleared after the save started (epoch changed)', async () => {
       const startedAt = recordOutboxEpoch();
       await clearRecordOutbox('user-a');
       await saveOutboxWeight('user-a', weight, startedAt);
-      await expect(countRecordOutbox('user-a')).resolves.toBe(0);
+      await expect(outboxCount('user-a')).resolves.toBe(0);
     });
 
     it('a normal enqueue (same epoch, device not leaving) is written', async () => {
       await saveOutboxWeight('user-a', weight, recordOutboxEpoch());
-      await expect(countRecordOutbox('user-a')).resolves.toBe(1);
+      await expect(outboxCount('user-a')).resolves.toBe(1);
     });
   });
 });

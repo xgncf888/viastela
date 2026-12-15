@@ -10,10 +10,12 @@ import {
   type WearableTelemetry,
 } from '@/core/wearable-sync';
 
-const TELEMETRY_KEY = 'viastela.wearable.telemetry.v1';
-const HR_HISTORY_KEY = 'viastela.wearable.hr_history.v1';
-const GRANTS_KEY = 'viastela.wearable.grants.v1';
-const LAST_AUTOSYNC_DAY_KEY = 'viastela.wearable.autosync_day.v1';
+import { ACCOUNT_DATA_KEYS } from './studio-storage-keys';
+
+const TELEMETRY_KEY = ACCOUNT_DATA_KEYS.wearableTelemetry;
+const HR_HISTORY_KEY = ACCOUNT_DATA_KEYS.wearableHrHistory;
+const GRANTS_KEY = ACCOUNT_DATA_KEYS.wearableGrants;
+const LAST_AUTOSYNC_DAY_KEY = ACCOUNT_DATA_KEYS.wearableAutosyncDay;
 
 const DEFAULT_TELEMETRY: WearableTelemetry = {
   source: 'keep',

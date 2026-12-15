@@ -70,6 +70,15 @@ export function settleRecordOutbox(): Promise<void> {
 let registered = false;
 
 /**
+ * The merged flush: every part runs to the end even when another fails (a failing outbox push must not cut the
+ * wait for UI saves short), then the first failure is passed on.
+ */
+export async function settleAll(parts: readonly Promise<unknown>[]): Promise<void> {
+  const failed = (await Promise.allSettled(parts)).find((result) => result.status === 'rejected');
+  if (failed) throw failed.reason;
+}
+
+/**
  * Unsynced record changes, each counted once by op key. A change can be in both places at the same time (a
  * failed save is queued in the outbox before its UI save finishes; a retry of a queued row is on the wire
  * while the row is still queued), and adding the two counts would show it twice. A queue that cannot be read
@@ -95,7 +104,7 @@ export function ensureRecordSignOutRegistered(): void {
   registerSignOutPending({
     pendingCount: countRecordPending,
     flush: async (userId, signal) => {
-      await Promise.all([flushRecordOutbox(userId, signal), settleUiSaves()]);
+      await settleAll([flushRecordOutbox(userId, signal), settleUiSaves()]);
     },
     settle: async () => {
       await Promise.all([settleRecordOutbox(), settleUiSaves()]);

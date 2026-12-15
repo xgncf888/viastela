@@ -11,8 +11,9 @@ import {
   createPersistedStoreBus,
   type PersistedStoreListener,
 } from './persisted-store';
+import { ACCOUNT_DATA_KEYS } from './studio-storage-keys';
 
-const TIME_PRICING_STORAGE_KEY = 'viastela.time_pricing.v1';
+const TIME_PRICING_STORAGE_KEY = ACCOUNT_DATA_KEYS.timePricing;
 
 const timePricingBus = createPersistedStoreBus();
 
@@ -96,6 +97,11 @@ export function writeTimePricingConfig(patch: Partial<TimePricingConfig>): TimeP
     updatedAt: new Date().toISOString(),
   };
   return timePricingStore.write(next);
+}
+
+/** Sign-out: back to the defaults in memory (the stored copy is removed by the sign-out clear). */
+export function resetTimePricingConfig(): void {
+  timePricingStore.write({ ...DEFAULT_TIME_PRICING_CONFIG });
 }
 
 /**

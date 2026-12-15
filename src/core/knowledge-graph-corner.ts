@@ -12,6 +12,9 @@
  *   into the Personal Knowledge Graph (100% privacy-safe, zero intranet coupling).
  */
 
+// The one key list (sign-out clears it); a constants-only file with no imports, so core stays pure.
+import { ACCOUNT_DATA_KEYS } from '@/data/studio-storage-keys';
+
 export type KnowledgeDomainId = 'ai-infra' | 'cs-systems' | 'wealth-quant' | 'product-arch';
 
 export type NodeMasteryStatus = 'locked' | 'learning' | 'mastered';
@@ -1577,7 +1580,7 @@ export const DEFAULT_NEWS_DIGEST_ITEMS: readonly NewsDigestItem[] = [
   },
 ];
 
-export const KNOWLEDGE_STORAGE_KEY = 'viastela.knowledge_graph.v1';
+export const KNOWLEDGE_STORAGE_KEY = ACCOUNT_DATA_KEYS.knowledgeGraph;
 
 // ============================================================================
 // ★ SMART NEWS FILTER & CLIPPER ENGINE FUNCTIONS
@@ -2574,6 +2577,11 @@ export function readKnowledgeGraphState(): KnowledgeGraphState {
   } catch {
     return memoryKnowledgeState;
   }
+}
+
+/** Sign-out: back to the defaults in memory (the stored copy is removed by the sign-out clear). */
+export function resetKnowledgeGraphState(): void {
+  memoryKnowledgeState = buildDefaultKnowledgeState();
 }
 
 export function writeKnowledgeGraphState(state: KnowledgeGraphState): KnowledgeGraphState {

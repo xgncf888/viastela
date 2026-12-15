@@ -7,7 +7,7 @@ import { leaveDeviceSession } from './auth';
 import { createMemoryLocalStore, setLocalStoreForTests } from './local-store';
 import {
   clearRecordOutbox,
-  countRecordOutbox,
+  pendingRecordOps,
   saveOutboxStudyRecord,
   saveOutboxTrainingSet,
   recordOutboxEpoch,
@@ -17,9 +17,16 @@ import {
   countRecordPending,
   ensureRecordSignOutRegistered,
   flushRecordOutbox,
+  settleAll,
   settleRecordOutbox,
 } from './record-sign-out';
 import { abortUiSaves, countUiSaves, settleUiSaves, trackUiSave } from './ui-saves';
+
+/** Outbox changes by op key plus 1 per unreadable queue, through pendingRecordOps (what sign-out reads). */
+async function outboxCount(userId: string | null): Promise<number> {
+  const { keys, unknown } = await pendingRecordOps(userId);
+  return keys.size + unknown;
+}
 
 /** Uploads that reached the "server" (not cancelled first), in order. */
 const landed: string[] = [];
@@ -93,7 +100,7 @@ describe('flushRecordOutbox: abort and clear epoch', () => {
     await queueThree();
     await flushRecordOutbox(user);
     expect(landed).toEqual(['weight:w-1', 'training:t-1', 'study:s-1']);
-    await expect(countRecordOutbox(user)).resolves.toBe(0);
+    await expect(outboxCount(user)).resolves.toBe(0);
   });
 
   it('abort cancels the row in flight and sends no further row; every row stays queued', async () => {
@@ -107,7 +114,7 @@ describe('flushRecordOutbox: abort and clear epoch', () => {
     await pushing;
     expect(sent).toEqual(['weight:w-1']);
     expect(landed).toEqual([]);
-    await expect(countRecordOutbox(user)).resolves.toBe(3);
+    await expect(outboxCount(user)).resolves.toBe(3);
   });
 
   it('closing account writes (leaving the device) aborts a push that has no signal of its own', async () => {
@@ -133,7 +140,7 @@ describe('flushRecordOutbox: abort and clear epoch', () => {
     await pushing;
     // The row already on the wire reached the server before the clear (counts as synced); nothing after it.
     expect(sent).toEqual(['weight:w-1']);
-    await expect(countRecordOutbox(user)).resolves.toBe(0);
+    await expect(outboxCount(user)).resolves.toBe(0);
   });
 
   it('settleRecordOutbox resolves only after the running push has unwound', async () => {
@@ -213,7 +220,7 @@ describe('leaving with a UI save still on the wire (B1): counted, never silently
     wire.open();
     await settleUiSaves();
     expect(countUiSaves()).toBe(0);
-    await expect(countRecordOutbox(user)).resolves.toBe(0);
+    await expect(outboxCount(user)).resolves.toBe(0);
     await expect(leaveDeviceSession(user, noopSignOut, { timeoutMs: 40 })).resolves.toEqual({ status: 'signed-out' });
   });
 
@@ -227,7 +234,7 @@ describe('leaving with a UI save still on the wire (B1): counted, never silently
     await new Promise((resolve) => setTimeout(resolve, 20));
     wire.open();
     await expect(leaving).resolves.toEqual({ status: 'blocked', pending: 1 });
-    await expect(countRecordOutbox(user)).resolves.toBe(1);
+    await expect(outboxCount(user)).resolves.toBe(1);
   });
 
   it('「仍然退出」 aborts the save, waits for it, and its failure is not queued as an orphan', async () => {
@@ -241,7 +248,7 @@ describe('leaving with a UI save still on the wire (B1): counted, never silently
     await expect(leaveDeviceSession(user, noopSignOut, { discardPending: true })).resolves.toEqual({ status: 'signed-out' });
     expect(signals[0].aborted).toBe(true);
     expect(countUiSaves()).toBe(0);
-    await expect(countRecordOutbox(user)).resolves.toBe(0);
+    await expect(outboxCount(user)).resolves.toBe(0);
   });
 
   it('a save that starts after the leave began is refused up front and its enqueue dropped', async () => {
@@ -253,7 +260,7 @@ describe('leaving with a UI save still on the wire (B1): counted, never silently
     });
     expect(aborted).toBe(true);
     reopenAccountWrites();
-    await expect(countRecordOutbox(user)).resolves.toBe(0);
+    await expect(outboxCount(user)).resolves.toBe(0);
   });
 });
 
@@ -275,7 +282,7 @@ describe('N counts each change once (outbox + UI saves, by op id)', () => {
     // The failed save is queued, but its UI save has not finished yet (and a retry of a queued row looks the same).
     await saveOutboxWeight(user, weight);
     void trackUiSave(recordOpKey('weight', 'w-1'), async () => wire.promise);
-    await expect(countRecordOutbox(user)).resolves.toBe(1);
+    await expect(outboxCount(user)).resolves.toBe(1);
     expect(countUiSaves()).toBe(1);
     await expect(countRecordPending(user)).resolves.toBe(1);
     await expect(countRecordPending(null)).resolves.toBe(1);
@@ -357,3 +364,41 @@ function gateOf(): { promise: Promise<void>; open: () => void } {
   });
   return { promise, open };
 }
+
+describe('merged flush (settleAll): one failing part does not drop the others', () => {
+  it('waits for every part even after one has failed, then passes the first failure on', async () => {
+    const late = gateOf();
+    let lateDone = false;
+    let settled = false;
+    const run = settleAll([
+      Promise.reject(new Error('outbox push failed')),
+      late.promise.then(() => {
+        lateDone = true;
+      }),
+    ]).finally(() => {
+      settled = true;
+    });
+    run.catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+    late.open();
+    await expect(run).rejects.toThrow('outbox push failed');
+    expect(lateDone).toBe(true);
+  });
+
+  it('resolves when every part succeeds', async () => {
+    await expect(settleAll([Promise.resolve(), Promise.resolve(1)])).resolves.toBeUndefined();
+  });
+
+  it('through the registered source: a UI save still on the wire is waited for by the pre-sign-out push', async () => {
+    setLocalStoreForTests(createMemoryLocalStore());
+    ensureRecordSignOutRegistered();
+    const wire = gateOf();
+    void trackUiSave(recordOpKey('weight', 'w-merged'), async () => wire.promise);
+    const leaving = leaveDeviceSession(user, async () => undefined, { timeoutMs: 2_000 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    wire.open();
+    await expect(leaving).resolves.toEqual({ status: 'signed-out' });
+    setLocalStoreForTests(null);
+  });
+});

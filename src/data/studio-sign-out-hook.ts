@@ -11,16 +11,17 @@
  * The queue itself lives in storage, so the count (N) is read from there and never waits for the chunk. Only a
  * queue that cannot be read at all is *unknown*: that counts as 1 (never 0) and the dialog uses the "unsynced
  * changes" wording without a number. The push needs the real code, so it waits for the chunk within the
- * pre-sign-out budget. discard and clear, when the chunk is not in, wipe the Studio keys directly
- * (studio-storage-keys.ts), so the next account on this device cannot see them.
+ * pre-sign-out budget. discard and clear, when the chunk is not in, wipe the keys directly from the one list
+ * (studio-storage-keys.ts), so the next account on this device cannot see them. The outbox goes by account:
+ * the signed-out account's queue only, never another account's.
  *
- * Imports: auth.ts, local-store.ts (already on the first screen) and a key list. Nothing from Studio, so this
+ * Imports: auth.ts, local-store.ts (already on the first screen) and the key list. Nothing from Studio, so this
  * file keeps Studio out of the shared chunk.
  */
 import { registerSignOutCleanup, registerSignOutPending } from './auth';
 import { localStore } from './local-store';
 import { isStudioPendingUnknown, setStudioPendingUnknown } from './studio-pending-unknown';
-import { STUDIO_FIXED_KEYS, STUDIO_OUTBOX_PREFIX } from './studio-storage-keys';
+import { isStudioOutboxKeyToClear, SIGN_OUT_CLEARED_KEYS } from './studio-storage-keys';
 import type { StudioSignOutImpl } from './studio-sync-registry';
 
 
@@ -83,22 +84,20 @@ async function removeKeys(match: (key: string) => boolean): Promise<void> {
   }
 }
 
-const isOutbox = (key: string): boolean => key.startsWith(STUDIO_OUTBOX_PREFIX);
-
 /**
  * Unsynced Studio changes read from storage alone, so sign-out can tell the person how many there are even
  * while the Studio chunk is still downloading or failed. Same rule as the real reader: an item with a string
- * kind is one change. Throws when storage cannot be read or a queue is not valid JSON (then the answer is
- * "unknown", never 0).
+ * kind is one change. Throws when storage cannot be read or a queue is not a JSON array (broken JSON, {}, null:
+ * then the answer is "unknown", never 0).
  */
 async function storedPendingCount(userId: string | null): Promise<number> {
   const store = await localStore();
-  const own = userId ? STUDIO_OUTBOX_PREFIX + userId : null;
   let total = 0;
-  for (const key of (await storageKeys()).filter((k) => (own ? k === own : isOutbox(k)))) {
+  for (const key of (await storageKeys()).filter((k) => isStudioOutboxKeyToClear(k, userId))) {
     const raw = (typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null) ?? (await store.getItem(key));
     const items: unknown = raw === null ? [] : JSON.parse(raw);
-    if (Array.isArray(items)) total += items.filter((item) => typeof (item as { kind?: unknown } | null)?.kind === 'string').length;
+    if (!Array.isArray(items)) throw new TypeError('unreadable Studio outbox');
+    total += items.filter((item) => typeof (item as { kind?: unknown } | null)?.kind === 'string').length;
   }
   return total;
 }
@@ -149,7 +148,7 @@ export function ensureStudioSignOutHookRegistered(): void {
     discard: async (userId) => {
       // Not loaded: nothing of Studio is in memory, so the stored queue is all there is. No waiting.
       if (!loaded) {
-        await removeKeys((key) => (userId ? key === STUDIO_OUTBOX_PREFIX + userId : isOutbox(key)));
+        await removeKeys((key) => isStudioOutboxKeyToClear(key, userId));
         return;
       }
       await loaded.discard(userId);
@@ -175,8 +174,8 @@ export function ensureStudioSignOutHookRegistered(): void {
   registerSignOutCleanup(async (userId) => {
     // Same rule as discard: without the chunk the stored keys are the only copy; do not make sign-out wait.
     if (!loaded) {
-      const fixed = new Set(STUDIO_FIXED_KEYS);
-      await removeKeys((key) => fixed.has(key) || isOutbox(key));
+      const fixed = new Set(SIGN_OUT_CLEARED_KEYS);
+      await removeKeys((key) => fixed.has(key) || isStudioOutboxKeyToClear(key, userId));
       return;
     }
     await loaded.clear(userId);
