@@ -4,7 +4,7 @@ import { computeLocalDay, formatClock, formatMonthDay, weekdayLabel } from '@/co
 import { formatKg, summarizeWindow } from '@/core/weight-stats';
 import { useRefreshOnFocus } from '@/data/refresh-on-focus';
 import { openRecordSheet } from '@/features/record/record-sheet-store';
-import { useShellInset } from '@/features/shell/AppShell';
+import { useLayoutClass, useShellInset } from '@/ui/chrome';
 import { useOptionalStudy } from '@/features/study/StudyProvider';
 import { useOptionalTraining } from '@/features/training/TrainingProvider';
 import { AverageHeadline } from '@/features/weight/WeightSummary';
@@ -13,7 +13,6 @@ import { useWeight } from '@/features/weight/WeightProvider';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { weightAxis } from '@/ui/chart-ticks';
-import { useLayoutClass } from '@/ui/chrome';
 import { Content } from '@/ui/Content';
 import { EmptyState } from '@/ui/EmptyState';
 import { Callout, Columns, Divider, Row, ScreenHeader, Stack } from '@/ui/layout';

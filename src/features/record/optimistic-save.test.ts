@@ -82,8 +82,9 @@ jest.mock('@/features/auth/AuthProvider', () => {
   };
 });
 
-jest.mock('@/features/shell/AppShell', () => ({
+jest.mock('@/ui/chrome', () => ({
   useShellInset: () => 0,
+  useLayoutClass: () => 'compact',
 }));
 
 jest.mock('@/features/record/deferred-delete', () => {

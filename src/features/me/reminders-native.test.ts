@@ -55,8 +55,9 @@ jest.mock('@/features/weight/WeightProvider', () => ({
   }),
 }));
 
-jest.mock('@/features/shell/AppShell', () => ({
+jest.mock('@/ui/chrome', () => ({
   useShellInset: () => 0,
+  useLayoutClass: () => 'compact',
 }));
 
 jest.mock('@/data/auth', () => ({

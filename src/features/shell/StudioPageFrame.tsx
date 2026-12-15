@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import { useShellInset } from '@/features/shell/AppShell';
+import { useShellInset } from '@/ui/chrome';
 import { Content } from '@/ui/Content';
 import { Screen } from '@/ui/Screen';
 

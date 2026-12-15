@@ -7,10 +7,9 @@ import { readBookkeepingState, subscribeBookkeepingStore } from '@/data/bookkeep
 import { syncStudioWithCloud } from '@/data/studio-sync';
 import { ensureStudioSyncRegistered } from '@/data/studio-sync-registry';
 import { openRecordSheet } from '@/features/record/record-sheet-store';
-import { useShellInset } from '@/features/shell/AppShell';
+import { useLayoutClass, useShellInset } from '@/ui/chrome';
 import { useWeight } from '@/features/weight/WeightProvider';
 import { BookkeepingLedgerHub } from '@/ui/BookkeepingLedgerHub';
-import { useLayoutClass } from '@/ui/chrome';
 import { Content } from '@/ui/Content';
 import { ScreenHeader } from '@/ui/layout';
 import { Screen } from '@/ui/Screen';

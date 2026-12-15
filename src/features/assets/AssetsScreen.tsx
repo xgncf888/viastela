@@ -62,7 +62,7 @@ import { loadQuoteBook } from '@/data/quotes';
 import type { CachedQuoteBook } from '@/data/quoteCache';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { scheduleDeferredDelete, useDeferredDeleteIds } from '@/features/record/deferred-delete';
-import { useShellInset } from '@/features/shell/AppShell';
+import { useShellInset } from '@/ui/chrome';
 import { useWeight } from '@/features/weight/WeightProvider';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';

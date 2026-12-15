@@ -2,10 +2,9 @@ import { router } from 'expo-router';
 
 import { computeLocalDay } from '@/core/local-day';
 import { openRecordSheet } from '@/features/record/record-sheet-store';
-import { useShellInset } from '@/features/shell/AppShell';
+import { useLayoutClass, useShellInset } from '@/ui/chrome';
 import { useStudy } from '@/features/study/StudyProvider';
 import { useWeight } from '@/features/weight/WeightProvider';
-import { useLayoutClass } from '@/ui/chrome';
 import { Content } from '@/ui/Content';
 import { Row, ScreenHeader, Stack } from '@/ui/layout';
 import { ResearchBrowserHub } from '@/ui/ResearchBrowserHub';

@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 
-import { useShellInset } from '@/features/shell/AppShell';
+import { useShellInset } from '@/ui/chrome';
 import { Card } from '@/ui/Card';
 import { Content } from '@/ui/Content';
 import { ScreenHeader, Stack } from '@/ui/layout';

@@ -10,7 +10,7 @@ import { homeScreenInstallHint } from '@/features/me/home-screen-hint';
 import { RemindersCard } from '@/features/me/RemindersCard';
 import { StudioEntry } from '@/features/me/StudioEntry';
 import { unsyncedSignOutCopy, useGuardedSignOut } from '@/features/me/use-guarded-sign-out';
-import { useShellInset } from '@/features/shell/AppShell';
+import { useShellInset } from '@/ui/chrome';
 import { useOptionalStudy } from '@/features/study/StudyProvider';
 import { useOptionalTraining } from '@/features/training/TrainingProvider';
 import { excludePending } from '@/features/weight/weight-copy';

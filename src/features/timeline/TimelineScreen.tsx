@@ -9,7 +9,7 @@ import { compareTimelineDesc, type TimelineFilter } from '@/core/timeline-page';
 import { groupTimeline, presentTimeline, type PresentedTimelineItem } from '@/core/timeline-present';
 import { scheduleDeferredDelete, useDeferredDeleteIds } from '@/features/record/deferred-delete';
 import { useAuth } from '@/features/auth/AuthProvider';
-import { useShellInset } from '@/features/shell/AppShell';
+import { useShellInset } from '@/ui/chrome';
 import { withLoadTimeout } from '@/data/load-timeout';
 import { getDaySwitch } from '@/data/profile';
 import { useRefreshOnFocus } from '@/data/refresh-on-focus';
