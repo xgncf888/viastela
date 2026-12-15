@@ -18,12 +18,12 @@ import {
   evaluateAmountExpression,
   filterTransactionsByLedgerScope,
   materializeDueRecurringRules,
-  mergePartnerBookkeepingState,
   parseAutoLogUrlParams,
   parseBatchCsvTransactions,
   parseQuickBookkeepingInput,
   shiftYearMonth,
 } from './bookkeeping';
+import { mergePartnerBookkeepingState } from './bookkeeping-merge';
 import { syncOkrWithLiveMetrics } from './life-milestones-okr';
 
 describe('bookkeeping core engine', () => {

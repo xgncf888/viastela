@@ -42,6 +42,7 @@ import {
   shiftYearMonth,
   spinCoupleWishGacha,
 } from '@/core/bookkeeping';
+import { hasChatBeenCleared } from '@/core/studio-merge';
 import { formatMonthDay, weekdayLabel } from '@/core/local-day';
 import {
   addLedgerTransaction,
@@ -82,6 +83,7 @@ import { theme } from './theme';
 import { useTheme } from './ThemeProvider';
 import { showToast } from './toast';
 import { useI18n } from './use-i18n';
+import { ChatClearedNote } from './ChatClearedNote';
 
 let sliderCssInjected = false;
 function ensureRangeSliderCss() {
@@ -2034,6 +2036,9 @@ export function BookkeepingLedgerHub({
           </View>
 
           <View style={{ gap: 6, maxHeight: 210 }}>
+            {hasChatBeenCleared(state.chatClearedCount) ? (
+              <ChatClearedNote count={state.chatClearedCount ?? null} />
+            ) : null}
             {chatMessages.slice(-6).map((msg) => {
               const isMe = msg.sender === 'me';
               const isSys = msg.sender === 'system';
