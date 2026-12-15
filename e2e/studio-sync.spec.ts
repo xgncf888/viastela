@@ -262,7 +262,7 @@ test('offline outbox queues ledger + wish + time-block edits, syncs to mobile De
   await expect(pageB.getByText('18', { exact: false }).first()).toBeVisible();
 
   await pageB.goto('/');
-  await pageB.getByText('星途工作室 · 2.5D 舞台与专注工坊', { exact: false }).click();
+  await pageB.getByRole('button', { name: /^展开 工作室/ }).click();
   await expect(pageB.getByText('心愿金库 · ¥10', { exact: false }).first()).toBeVisible();
   await expect(pageB.getByText('跨端云同步联调时间块').first()).toBeVisible();
   expect(today).toMatch(/^\d{4}-\d{2}-\d{2}$/);

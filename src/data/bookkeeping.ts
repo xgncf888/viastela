@@ -35,6 +35,7 @@ import {
 } from '@/core/bookkeeping';
 
 import { getSupabase } from './client';
+import { newClientId } from './client-id';
 import { createPersistedStore, createPersistedStoreBus, type PersistedStoreListener } from './persisted-store';
 import {
   enqueueCurrentSettingsMutation,
@@ -523,7 +524,7 @@ export function sendCoupleChatMessage(input: {
         ? '系统'
         : cur.coupleProfile.myName || '我';
   const msg: CoupleChatMessage = {
-    id: createTxId('chat'),
+    id: newClientId('chat'),
     sender,
     senderName,
     text: cleanText,
@@ -550,7 +551,7 @@ export function bindCoupleFriendAndRoom(input: {
   const cleanRoom = input.roomCode.trim().toUpperCase() || 'LOVE-88';
   const partnerName = input.partnerName?.trim() || cur.coupleProfile.partnerName || '老婆';
   const sysMsg: CoupleChatMessage = {
-    id: createTxId('chat-sys'),
+    id: newClientId('chat-sys'),
     sender: 'system',
     senderName: '系统',
     text: `已与好友「${partnerName} (${cleanFriend})」在房间 #${cleanRoom} 完成绑定，多账本与资金合池已开启实时联机同步。`,
@@ -595,7 +596,7 @@ export function simulatePartnerLiveSyncEvent(todayLocalDay: string): {
   };
 
   const addedChat: CoupleChatMessage = {
-    id: createTxId('chat-partner'),
+    id: newClientId('chat-partner'),
     sender: 'partner',
     senderName: partnerName,
     text: `刚买了双人手冲咖啡和甜点 ¥68，记在「${targetBook.zh}」里啦，合池总览已经自动同步更新。`,
