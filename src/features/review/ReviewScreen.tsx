@@ -8,13 +8,25 @@ import { Button } from '@/ui/Button';
 import { Chip } from '@/ui/Chip';
 import { ChipGroup } from '@/ui/ChipGroup';
 import { EmptyState } from '@/ui/EmptyState';
-import { Stack } from '@/ui/layout';
+import { headerSubtitleContent, Stack } from '@/ui/layout';
+import { RefreshStatus } from '@/ui/RefreshStatus';
 import { Text } from '@/ui/Text';
 import { useI18n } from '@/ui/use-i18n';
 
-import type { ReviewSlot } from './review-slot';
+import type { ReviewSlot, ReviewSubtitle } from './review-slot';
 
 type ReviewView = 'trend' | 'timeline';
+
+/**
+ * No second title under the chips. Like the ScreenHeader line it replaces, a failure or a refresh takes the place of the
+ * description, but the description wraps (the header line is cut to one). With no description the line stays one caption
+ * tall and blank, so the filter chips under the timeline's chips do not jump when a refresh starts.
+ */
+function ReviewHeader({ description, failed, refreshing, timeZone, onRetry }: ReviewSubtitle) {
+  const { status } = headerSubtitleContent({ failed, refreshing });
+  if (status === 'idle' && description) return <Text variant="muted">{description}</Text>;
+  return <RefreshStatus status={status} onRetry={onRetry} timeZone={timeZone} />;
+}
 
 /**
  * Hidden route. Trend and timeline are the existing screens; the chips only decide which one is mounted.
@@ -39,6 +51,7 @@ export function ReviewScreen() {
 
   const trendSlot: ReviewSlot = {
     top,
+    Header: ReviewHeader,
     loading,
     empty: () => (
       <View testID="empty-trend">
@@ -52,6 +65,7 @@ export function ReviewScreen() {
   };
   const timelineSlot: ReviewSlot = {
     top,
+    Header: ReviewHeader,
     loading,
     empty: (onCreate) => (
       <View testID="empty-timeline">

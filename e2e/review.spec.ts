@@ -2,6 +2,9 @@
  * /review: hidden page, trend and timeline behind one segmented switch. Made-up data only.
  * The page is not in the bottom bar or the sidebar, so every test opens it by URL.
  */
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { expect, test, type Page } from '@playwright/test';
 
 import { LOADING_DELAY_MS } from '../src/lib/timing';
@@ -16,6 +19,25 @@ const cors = {
   'access-control-allow-methods': 'GET,POST,PATCH,PUT,DELETE,OPTIONS',
   'content-type': 'application/json',
 };
+
+/**
+ * The export's JS chunks by file name. Chunk names carry a hash and the Studio main chunk is called `index-<hash>.js`,
+ * so a test cannot find a chunk by name; it finds it by what the chunk defines.
+ */
+function webChunks(): Map<string, string> {
+  const dir = path.resolve(process.env.DIST_DIR ?? 'dist', '_expo/static/js/web');
+  return new Map(
+    readdirSync(dir)
+      .filter((name) => name.endsWith('.js'))
+      .map((name) => [name, readFileSync(path.join(dir, name), 'utf8')] as const),
+  );
+}
+
+/**
+ * The one chunk that `import('@/features/studio')` loads. Only the file that re-exports the Studio door
+ * (src/features/studio/index.ts) defines these three exports; the lazy loaders in other chunks only read them.
+ */
+const STUDIO_DOOR_EXPORTS = [/defineProperty\([^,]+,"StudioHome"/, /defineProperty\([^,]+,"StudioOwnerCheck"/, /defineProperty\([^,]+,"studioSignOut"/];
 
 type Fixture = { weights: WeightRow[]; journals: boolean; holdTimelineMs?: number };
 
@@ -82,6 +104,11 @@ test.describe('review page', () => {
     await page.goto('/review');
     const empty = page.getByTestId('empty-trend');
     await expect(empty.getByText('还没有体重', { exact: true })).toBeVisible();
+    // The whole block is the empty state: no 7 rows of 「无记录」, no list card, no second title.
+    await expect(page.getByText('无记录', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('近 7 日明细')).toHaveCount(0);
+    await expect(page.getByText('近 28 天走势')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: '近 7 日' })).toHaveCount(0);
     await expect(empty.getByRole('button')).toHaveCount(1);
     await empty.getByRole('button', { name: '记体重', exact: true }).click();
     await expect(page.getByRole('heading', { name: '记体重' }).or(page.getByRole('dialog')).first()).toBeVisible();
@@ -126,7 +153,7 @@ test.describe('review page', () => {
     { name: '390', width: 390, height: 844 },
     { name: '1280', width: 1280, height: 800 },
   ]) {
-    test(`renders trend and timeline with data at ${size.name} wide`, async ({ page }) => {
+    test(`renders trend and timeline with data at ${size.name} wide`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width: size.width, height: size.height });
       const today = accountingDay();
       await install(page, { weights: [weightRow('w1', today, 71.4), weightRow('w2', today, 71.0, 20)], journals: true });
@@ -134,19 +161,49 @@ test.describe('review page', () => {
       await expect(chip(page, '趋势')).toBeVisible();
       await expect(page.getByText('近 28 天走势')).toBeVisible();
       await expect(page.getByTestId('empty-trend')).toHaveCount(0);
+      // One title: 「回顾」 plus the chips. No second big title under them.
+      await expect(page.getByRole('heading', { name: '回顾' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '近 7 日' })).toHaveCount(0);
+      // The explanation wraps; it is not cut to one line with an ellipsis.
+      const note = page.getByText('均重用每天最早的一笔。同一天更晚的记录是复测，不进均重。', { exact: true });
+      await expect(note).toBeVisible();
+      expect(await note.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      expect(await note.evaluate((el) => getComputedStyle(el).textOverflow)).not.toBe('ellipsis');
+      // With a record the 7-day list still shows the days without one.
+      await expect(page.getByText('无记录', { exact: true }).first()).toBeVisible();
       await expectNoSideScroll(page);
-      await page.screenshot({ path: `review-shots/review-trend-${size.name}.png` });
+      await page.screenshot({ path: testInfo.outputPath(`review-trend-${size.name}.png`) });
 
       await chip(page, '时间线').click();
       await expect(page.getByText('回顾页的日志')).toBeVisible();
       await expect(page.getByTestId('empty-timeline')).toHaveCount(0);
       await expect(page.getByRole('button', { name: '全部', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '时间线' })).toHaveCount(0);
       await expectNoSideScroll(page);
-      await page.screenshot({ path: `review-shots/review-timeline-${size.name}.png` });
+      await page.screenshot({ path: testInfo.outputPath(`review-timeline-${size.name}.png`) });
     });
   }
 
-  test('reads no Studio data: the Studio chunk is not requested on either view', async ({ page }) => {
+  /**
+   * Not a request check: a signed-in session loads the Studio main chunk on every page (owner check and sync bridge in the
+   * shell, see lazy-studio.tsx), /login and Today included, so a page cannot be told apart by that request. What the page
+   * can and must not do is reach Studio itself, so this reads the export: the chunks that hold ReviewScreen (the /review
+   * route chunk and the review door) must not point at the Studio main chunk or contain the Studio module.
+   */
+  test('the review chunks do not load or contain the Studio module', () => {
+    const chunks = webChunks();
+    const studioMain = [...chunks].filter(([, source]) => STUDIO_DOOR_EXPORTS.every((marker) => marker.test(source))).map(([name]) => name);
+    // If the export has no Studio main chunk (or two), nothing below means anything, so fail here first.
+    expect(studioMain, 'the Studio main chunk is not in dist').toHaveLength(1);
+    const review = [...chunks].filter(([, source]) => source.includes('ReviewScreen'));
+    expect(review.length, 'the /review route chunk and the review door should both be in dist').toBeGreaterThanOrEqual(2);
+    const offenders = review
+      .filter(([, source]) => source.includes(studioMain[0]!) || STUDIO_DOOR_EXPORTS.some((marker) => marker.test(source)))
+      .map(([name]) => name);
+    expect(offenders).toEqual([]);
+  });
+
+  test('reads no Studio data: the /studio route chunk is not requested on either view', async ({ page }) => {
     const studio: string[] = [];
     page.on('request', (request) => {
       if (/\/_expo\/static\/js\/web\/studio-/.test(request.url())) studio.push(request.url());

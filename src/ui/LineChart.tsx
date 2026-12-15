@@ -16,6 +16,9 @@ import { Text } from './Text';
 import { theme } from './theme';
 import { useTheme, type AppTheme } from './ThemeProvider';
 
+/** The smoothed trend line is dashed on the plot; its legend swatch uses the same pattern. */
+const TREND_DASH = '5 4';
+
 export type { ChartTick, ChartXTick } from './chart-ticks';
 
 export type LinePoint = {
@@ -190,7 +193,7 @@ function WebPlot({
       fill: 'none',
       stroke: color.moss,
       strokeWidth: theme.layout.stroke,
-      strokeDasharray: '5 4',
+      strokeDasharray: TREND_DASH,
       strokeLinejoin: 'round',
       strokeLinecap: 'round',
     }),
@@ -271,7 +274,7 @@ function NativePlot({
         fill="none"
         stroke={color.moss}
         strokeWidth={theme.layout.stroke}
-        strokeDasharray="5 4"
+        strokeDasharray={TREND_DASH}
         strokeLinejoin="round"
         strokeLinecap="round"
       />
@@ -788,7 +791,7 @@ function LegacyLineChart({
           <Text variant="caption">{rawLabel}</Text>
         </Row>
         <Row gap="xs">
-          <View style={[styles.dash, { backgroundColor: color.moss }]} />
+          <LegendSwatch dash={TREND_DASH} color={color.moss} />
           <Text variant="caption">{trendLabel}</Text>
         </Row>
       </Legend>
@@ -967,11 +970,6 @@ const styles = StyleSheet.create({
   dot: {
     width: theme.space.sm,
     height: theme.space.sm,
-    borderRadius: theme.radius.pill,
-  },
-  dash: {
-    width: theme.space.md,
-    height: theme.layout.stroke,
     borderRadius: theme.radius.pill,
   },
   swatch: {
