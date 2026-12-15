@@ -597,13 +597,6 @@ async function sweepAccountKeys(userId: string | null): Promise<void> {
 }
 
 /**
- * Clears this device of the leaving account, in this order: the registered duties (Studio: memory, keys, owner; with
- * none registered, as at app start, a direct sweep of the one key list), the record outbox and the quote cache, the in-memory store copies, and only
- * then the service worker cache (slow: caches.keys() must never hold up the data clear). Every step runs even if
- * an earlier one throws. It succeeds only when no account key is left on the device; otherwise it throws
- * SignOutCleanupError.
- */
-/**
  * In-memory session state that must not outlive a sign-out whatever path the clear took (studio-sync.ts registers the
  * owner gate and its hydrated account when it loads). Run by every cleanup, after the registered cleanups.
  */
@@ -613,6 +606,13 @@ export function registerSignOutMemoryReset(reset: () => void): void {
   signOutMemoryResets.add(reset);
 }
 
+/**
+ * Clears this device of the leaving account, in this order: the registered duties (Studio: memory, keys, owner; with
+ * none registered, as at app start, a direct sweep of the one key list), the record outbox and the quote cache, the in-memory store copies, and only
+ * then the service worker cache (slow: caches.keys() must never hold up the data clear). Every step runs even if
+ * an earlier one throws. It succeeds only when no account key is left on the device; otherwise it throws
+ * SignOutCleanupError.
+ */
 async function clearDeviceForAccount(userId: string | null): Promise<void> {
   const failures: unknown[] = [];
   const step = async (work: () => Promise<void>): Promise<void> => {

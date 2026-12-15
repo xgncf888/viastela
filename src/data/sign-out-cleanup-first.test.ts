@@ -11,11 +11,19 @@ import { holdStorageKeys, isStorageKeyHeld } from '@/core/storage-hold';
 import { recordOutboxKey, saveOutboxWeight } from './record-outbox';
 import { getConfirmedStudioOwner, getHeldStudioOwnerCheck, setConfirmedStudioOwner, setStudioOwnerHeld } from './studio-owner-gate';
 import { ensureStudioSignOutHookRegistered, setStudioSignOutLoaderForTests } from './studio-sign-out-hook';
-import { isStudioCloudHydrated, setStudioSyncDriverForTests, syncStudioWithCloud } from './studio-sync';
+import {
+  confirmStudioOwner,
+  isStudioCloudHydrated,
+  setStudioSyncDriverForTests,
+  StudioOwnerCheckStale,
+  syncStudioWithCloud,
+  writeStoredStudioOutbox,
+} from './studio-sync';
 import { ensureStudioSyncRegistered, studioSignOut, type StudioSignOutImpl } from './studio-sync-registry';
 import {
   SIGN_OUT_CLEARED_KEYS,
   SIGN_OUT_PENDING_KEY,
+  STUDIO_ORPHAN_PREFIX,
   STUDIO_OUTBOX_PREFIX,
   STUDIO_OWNER_KEY,
   STUDIO_STORE_KEYS,
@@ -303,6 +311,30 @@ describe('the guard lives inside the write functions (Mason)', () => {
     endDeviceLeaving();
     await saveOutboxWeight(ALPHA, { id: 'w-2', weightKg: 70.2, recordedAt: '2026-12-07T08:00:00.000Z', tz: 'UTC', localDay: '2026-12-07', updatedAt: '2026-12-07T08:00:00.000Z' });
     expect(await mem.getItem(recordOutboxKey(ALPHA))).toContain('w-2');
+  });
+});
+
+describe('the checks inside the functions, without their callers (Mason)', () => {
+  test('Studio outbox: writeStoredStudioOutbox itself refuses a set while the device is leaving', async () => {
+    beginDeviceLeaving();
+    await writeStoredStudioOutbox(ALPHA, [], [{ kind: 'upsert_tx', note: 'while leaving' }]);
+    expect(await stored(STUDIO_OUTBOX_PREFIX + ALPHA)).toEqual({ ls: null, store: null });
+    endDeviceLeaving();
+    await writeStoredStudioOutbox(ALPHA, [], [{ kind: 'upsert_tx', note: 'after' }]);
+    expect(ls.get(STUDIO_OUTBOX_PREFIX + ALPHA)).toContain('after');
+  });
+
+  test('owner check called after a sign-out began: throws at once, no orphan copy, no owner, stores untouched', async () => {
+    useChunk(true);
+    const key = STUDIO_STORE_KEYS.bookkeeping;
+    ls.set(key, '{"made":"up, nobody owns it"}');
+    beginDeviceLeaving();
+    await expect(confirmStudioOwner(ALPHA)).rejects.toBeInstanceOf(StudioOwnerCheckStale);
+    expect([...ls.keys()].filter((k) => k.startsWith(STUDIO_ORPHAN_PREFIX))).toEqual([]);
+    expect([...(await mem.getAllKeys())].filter((k) => k.startsWith(STUDIO_ORPHAN_PREFIX))).toEqual([]);
+    expect(ls.get(STUDIO_OWNER_KEY)).toBeUndefined();
+    expect(ls.get(key)).toBe('{"made":"up, nobody owns it"}');
+    expect(getConfirmedStudioOwner()).toBeNull();
   });
 });
 

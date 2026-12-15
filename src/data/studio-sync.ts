@@ -236,9 +236,10 @@ export async function readStudioOutbox(userId: string): Promise<StudioOutboxOp[]
 
 /**
  * The one writer of an outbox key. It stores the unrecognized entries (as read, unchanged) as a block at the
- * front, then the ops; the key is removed only when that whole list is empty.
+ * front, then the ops; the key is removed only when that whole list is empty. Exported for the test that writes
+ * through it directly (the device-leaving refusal lives here, not only in its callers).
  */
-async function writeStoredStudioOutbox(
+export async function writeStoredStudioOutbox(
   userId: string,
   ops: readonly StudioOutboxOp[],
   unrecognized: readonly unknown[],
@@ -458,6 +459,8 @@ async function settleStudioOwner(target: string): Promise<StudioOwnerOutcome> {
   // A sign-out that begins while this check awaits storage makes it stale (device-leaving.ts): it must not write the
   // leaving account back as the owner, hold keys or open the gate after the cleanup.
   const ticket = deviceWriteTicket();
+  // Called after a sign-out began (whoever the caller is): stop before anything is read, quarantined or written.
+  if (deviceWriteRefused(ticket)) throw new StudioOwnerCheckStale();
   // An account signing in ends a local-mode hold; its own branch below decides what happens to the data.
   if (target !== STUDIO_LOCAL_OWNER) holdStorageKeys(null);
   const previousOwner = await readStoredOwnerAnywhere();
