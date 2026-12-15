@@ -4,10 +4,11 @@ import { recordOpKey } from '@/core/record-outbox';
 
 import { accountWriteSignal, closeAccountWrites, reopenAccountWrites } from './account-writes';
 import { leaveDeviceSession } from './auth';
-import { createMemoryLocalStore, setLocalStoreForTests } from './local-store';
+import { createMemoryLocalStore, localStore, setLocalStoreForTests } from './local-store';
 import {
   clearRecordOutbox,
   pendingRecordOps,
+  recordOutboxKey,
   saveOutboxStudyRecord,
   saveOutboxTrainingSet,
   recordOutboxEpoch,
@@ -261,6 +262,40 @@ describe('leaving with a UI save still on the wire (B1): counted, never silently
     expect(aborted).toBe(true);
     reopenAccountWrites();
     await expect(outboxCount(user)).resolves.toBe(0);
+  });
+
+  it('no session id at sign-out (expired): a save on the wire blocks the leave, and when it fails it lands in its OWN account\'s outbox, never lost, never in another key', async () => {
+    // The save was started by user-a (owner captured at save start, as in use-optimistic-record-store); user-b has a queue of their own.
+    const other = 'user-b';
+    await saveOutboxWeight(other, { id: 'w-b', weightKg: 60, ...day });
+    const signals: AbortSignal[] = [];
+    const wire = gateOf();
+    void uiSave('w-null-fail', async (signal) => {
+      signals.push(signal);
+      await wire.promise;
+      throw new Error('503');
+    });
+    const authSignOut = jest.fn(async () => undefined);
+
+    // With no user id nothing can be pushed, but the save on the wire still counts: sign-out does not proceed or abort it.
+    await expect(leaveDeviceSession(null, authSignOut)).resolves.toEqual({ status: 'blocked', pending: 2 });
+    expect(authSignOut).not.toHaveBeenCalled();
+    expect(signals[0].aborted).toBe(false);
+    expect(accountWriteSignal().aborted).toBe(false);
+
+    // The save fails after the session is gone: it is queued under the account that made it.
+    wire.open();
+    await settleUiSaves();
+    const store = await localStore();
+    const outboxKeys = (await store.getAllKeys()).filter((key) => key.startsWith('viastela.record-outbox')).sort();
+    expect(outboxKeys).toEqual([recordOutboxKey(user), recordOutboxKey(other)].sort());
+    await expect(outboxCount(user)).resolves.toBe(1);
+    await expect(outboxCount(other)).resolves.toBe(1);
+
+    // Still no user id: the queued change keeps blocking sign-out, and nothing is deleted.
+    await expect(leaveDeviceSession(null, authSignOut)).resolves.toEqual({ status: 'blocked', pending: 2 });
+    expect(authSignOut).not.toHaveBeenCalled();
+    expect((await store.getAllKeys()).filter((key) => key.startsWith('viastela.record-outbox')).sort()).toEqual(outboxKeys);
   });
 });
 
