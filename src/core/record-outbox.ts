@@ -115,25 +115,61 @@ function parseStudyItem(raw: unknown): StudyRecord | null {
   };
 }
 
+function parseSnapshot(obj: Record<string, unknown>): OutboxSnapshot {
+  const weights = Array.isArray(obj.weights)
+    ? obj.weights.map(parseWeightItem).filter((item): item is WeightRecord => item !== null)
+    : [];
+  const trainingSets = Array.isArray(obj.trainingSets)
+    ? obj.trainingSets.map(parseTrainingItem).filter((item): item is TrainingSet => item !== null)
+    : [];
+  const studyRecords = Array.isArray(obj.studyRecords)
+    ? obj.studyRecords.map(parseStudyItem).filter((item): item is StudyRecord => item !== null)
+    : [];
+  return { weights, trainingSets, studyRecords };
+}
+
 export function parseOutboxJson(json: string | null): OutboxSnapshot {
   if (!json) return EMPTY_OUTBOX;
   try {
     const parsed = JSON.parse(json) as unknown;
     if (!parsed || typeof parsed !== 'object') return EMPTY_OUTBOX;
-    const obj = parsed as Record<string, unknown>;
-    const weights = Array.isArray(obj.weights)
-      ? obj.weights.map(parseWeightItem).filter((item): item is WeightRecord => item !== null)
-      : [];
-    const trainingSets = Array.isArray(obj.trainingSets)
-      ? obj.trainingSets.map(parseTrainingItem).filter((item): item is TrainingSet => item !== null)
-      : [];
-    const studyRecords = Array.isArray(obj.studyRecords)
-      ? obj.studyRecords.map(parseStudyItem).filter((item): item is StudyRecord => item !== null)
-      : [];
-    return { weights, trainingSets, studyRecords };
+    return parseSnapshot(parsed as Record<string, unknown>);
   } catch {
     return EMPTY_OUTBOX;
   }
+}
+
+/**
+ * Strict read for counting what sign-out would drop. `null` means "cannot tell what is queued": broken JSON,
+ * not an object (`null`, an array, a number), or a list that is missing or not an array. The writer always
+ * stores all three lists, so `{}` is not a valid queue. The caller counts that as 1, never 0.
+ * Empty / absent storage is a readable, empty queue.
+ */
+export function parseOutboxStrict(json: string | null): OutboxSnapshot | null {
+  if (!json) return EMPTY_OUTBOX;
+  try {
+    const obj = JSON.parse(json) as Record<string, unknown> | null;
+    const queue = obj && Array.isArray(obj.weights) && Array.isArray(obj.trainingSets) && Array.isArray(obj.studyRecords);
+    return queue ? parseSnapshot(obj) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Which kind of record a save is about. Ids are only unique inside one kind, so the op key carries it. */
+export type RecordScope = 'weight' | 'training' | 'study';
+
+/** The identity of one unsynced change, shared by the record outbox and the in-flight UI saves. */
+export function recordOpKey(scope: RecordScope, id: string): string {
+  return `${scope}:${id}`;
+}
+
+export function outboxOpKeys(snapshot: OutboxSnapshot): string[] {
+  return [
+    ...snapshot.weights.map((item) => recordOpKey('weight', item.id)),
+    ...snapshot.trainingSets.map((item) => recordOpKey('training', item.id)),
+    ...snapshot.studyRecords.map((item) => recordOpKey('study', item.id)),
+  ];
 }
 
 export function upsertOutboxItem<T extends { id: string }>(list: readonly T[], item: T): T[] {

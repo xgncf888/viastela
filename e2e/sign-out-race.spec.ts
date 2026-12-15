@@ -356,6 +356,45 @@ test('B1: 仍然退出 with the weigh-in on the wire: aborted, never stored, no 
   expect(cloud.weights).toEqual([]);
 });
 
+/** The count N is by change: one unsynced weigh-in is 「还有 1 条没同步」, never more. */
+test('N: one weigh-in that could not sync (offline) -> 退出登录 shows exactly 「还有 1 条没同步」', async ({ page }) => {
+  const cloud = newCloud();
+  await seedSessionOnce(page);
+  await installCloud(page, cloud);
+  cloud.records = '503';
+  await page.goto('/');
+  await waitForTodayLoaded(page);
+  await logWeight(page, '70.8');
+  await page.getByRole('button', { name: '我的' }).click();
+  await expect.poll(() => pendingCount(page)).toBe(1);
+  await page.getByRole('button', { name: '退出登录' }).click();
+  await expect(page.getByRole('heading', { name: '还有 1 条没同步' })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole('heading', { name: /还有 [2-9] 条没同步/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '仍然退出，丢弃 1 条', exact: true })).toBeVisible();
+});
+
+test('N: a queued weigh-in being retried (still queued, request on the wire) is one change, not two', async ({ page }) => {
+  const cloud = newCloud();
+  await seedSessionOnce(page);
+  await installCloud(page, cloud);
+  cloud.records = '503';
+  await page.goto('/');
+  await waitForTodayLoaded(page);
+  await logWeight(page, '70.9');
+  await expect.poll(() => pendingCount(page)).toBe(1);
+  // Retry while the network is slow: the same row is queued and on the wire at once.
+  cloud.records = 'hold';
+  await page.getByRole('button', { name: '重试', exact: true }).click();
+  await expect.poll(() => cloud.held.length).toBeGreaterThan(0);
+  expect(await pendingCount(page)).toBe(1);
+  await page.getByRole('button', { name: '我的' }).click();
+  await page.getByRole('button', { name: '退出登录' }).click();
+  await expect(page.getByRole('heading', { name: '还有 1 条没同步' })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole('heading', { name: /还有 [2-9] 条没同步/ })).toHaveCount(0);
+  await page.getByRole('button', { name: '先不退出', exact: true }).click();
+  for (const release of cloud.held.splice(0)) release();
+});
+
 for (const viewport of [
   { width: 390, height: 844 },
   { width: 1280, height: 800 },

@@ -4,7 +4,7 @@ import { accountWriteSignal, anySignal } from './account-writes';
 import { registerSignOutPending } from './auth';
 import {
   clearRecordOutbox,
-  countRecordOutbox,
+  pendingRecordOps,
   readRecordOutbox,
   recordOutboxEpoch,
   removeOutboxStudyRecord,
@@ -14,7 +14,7 @@ import {
 } from './record-outbox';
 import { upsertStudyRecord } from './study';
 import { upsertTrainingSet } from './training';
-import { abortUiSaves, countUiSaves, settleUiSaves, subscribeUiSaves } from './ui-saves';
+import { abortUiSaves, settleUiSaves, subscribeUiSaves, uiSaveKeys } from './ui-saves';
 import { upsertWeightRecord } from './weights';
 
 /** One upload attempt. Saved (or already deleted in the cloud) leaves the outbox; anything else stays. */
@@ -69,30 +69,48 @@ export function settleRecordOutbox(): Promise<void> {
 
 let registered = false;
 
+/**
+ * Unsynced record changes, each counted once by op key. A change can be in both places at the same time (a
+ * failed save is queued in the outbox before its UI save finishes; a retry of a queued row is on the wire
+ * while the row is still queued), and adding the two counts would show it twice. A queue that cannot be read
+ * adds 1 (never 0); it cannot be matched to a save, so it is not de-duplicated.
+ */
+export async function countRecordPending(userId: string | null): Promise<number> {
+  // UI saves first, then the outbox: a save moves to the outbox before it leaves the UI set, so reading in
+  // this order never sees it in neither.
+  const keys = uiSaveKeys();
+  const outbox = await pendingRecordOps(userId);
+  for (const key of outbox.keys) keys.add(key);
+  return keys.size + outbox.unknown;
+}
+
 /** Lets 「退出登录」 push the record outbox before signing out and block when it cannot. */
 export function ensureRecordSignOutRegistered(): void {
   if (registered) return;
   registered = true;
+  // One source for both, so N counts by op id. The outbox is pushed; UI saves still on the wire (shown as
+  // 「已记」, not yet in the cloud and not yet in the outbox) are only waited for, inside the same budget; one
+  // still running at the deadline stays in N and the dialog. Only discard (or leaving with N = 0) aborts them.
+  // A failed save is queued in the record outbox before it counts as finished.
   registerSignOutPending({
-    pendingCount: countRecordOutbox,
-    flush: flushRecordOutbox,
-    settle: settleRecordOutbox,
-    discard: (userId) => (userId ? clearRecordOutbox(userId) : clearRecordOutbox()),
-    subscribe: subscribeRecordOutbox,
-  });
-  // UI saves still on the wire (shown as 「已记」, not yet in the cloud and not yet in the outbox). The push
-  // phase only waits for them, inside the same budget; one still running at the deadline stays in N and the
-  // dialog. Only discard (or leaving with N = 0) aborts them. A failed save is queued in the record outbox
-  // before it counts as finished, and that count takes over.
-  registerSignOutPending({
-    pendingCount: async () => countUiSaves(),
-    flush: async () => {
-      await settleUiSaves();
+    pendingCount: countRecordPending,
+    flush: async (userId, signal) => {
+      await Promise.all([flushRecordOutbox(userId, signal), settleUiSaves()]);
     },
-    settle: settleUiSaves,
-    discard: async () => {
+    settle: async () => {
+      await Promise.all([settleRecordOutbox(), settleUiSaves()]);
+    },
+    discard: async (userId) => {
       abortUiSaves();
+      await (userId ? clearRecordOutbox(userId) : clearRecordOutbox());
     },
-    subscribe: subscribeUiSaves,
+    subscribe: (listener) => {
+      const offOutbox = subscribeRecordOutbox(listener);
+      const offSaves = subscribeUiSaves(listener);
+      return () => {
+        offOutbox();
+        offSaves();
+      };
+    },
   });
 }

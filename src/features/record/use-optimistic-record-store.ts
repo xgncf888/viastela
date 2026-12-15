@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { DEFAULT_DAY_SWITCH } from '@/core/local-day';
 import { LOCAL_OFFLINE_USER_ID } from '@/core/local-session';
+import { recordOpKey } from '@/core/record-outbox';
 import { beginSave, confirmSave, reconcileServerRows, visibleRecords, type SaveState } from '@/core/save-state';
 import { RECORD_DELETED, weightSaveOutcome } from '@/core/weight-write';
 import { isLocalModeSelected, isSignedOutError, noteSessionExpired, requireRemoteUserId } from '@/data/auth';
@@ -225,7 +226,7 @@ export function useOptimisticRecordStore<T extends IdentifiableRecord, TExtra>(
       if (boundOwner && !ownerById.current.has(id)) ownerById.current.set(id, boundOwner);
       // Tracked: 退出登录 waits for it, and counts it in N while it is still on the wire.
       const startedAtEpoch = recordOutboxEpoch();
-      void trackUiSave(async (signal) => {
+      void trackUiSave(recordOpKey(scope, id), async (signal) => {
         try {
           let liveUserId: string;
           try {
@@ -288,7 +289,7 @@ export function useOptimisticRecordStore<T extends IdentifiableRecord, TExtra>(
       });
       return 'saved';
     },
-    [daySwitch, onSaveSuccess, removeOutboxItem, saveOutboxItem, upsertServerItem, userId],
+    [daySwitch, onSaveSuccess, removeOutboxItem, saveOutboxItem, scope, upsertServerItem, userId],
   );
 
   const dismiss = useCallback(

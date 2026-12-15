@@ -6,7 +6,7 @@ import { accountWriteSignal, anySignal } from './account-writes';
  * it inside the shared budget, and if it is still running at the deadline it counts in N (the dialog).
  * Only 「仍然退出」 (or leaving with nothing pending) aborts them.
  */
-type Save = { controller: AbortController; done: Promise<void> };
+type Save = { key: string; controller: AbortController; done: Promise<void> };
 
 const saves = new Set<Save>();
 const listeners = new Set<() => void>();
@@ -16,12 +16,13 @@ function emit(): void {
 }
 
 /**
- * Runs one UI save with its own abort signal (plus the account-write switch). `run` should handle its own
+ * Runs one UI save with its own abort signal (plus the account-write switch). `key` is the op key of the
+ * change (`recordOpKey`), so the same change is not counted again once it is also in the record outbox. `run` should handle its own
  * failures (a failed save goes into the record outbox, which it awaits); the returned promise never rejects
  * and settles only after that is done, so the count never dips to 0 between "failed" and "queued".
  */
-export function trackUiSave(run: (signal: AbortSignal) => Promise<void>): Promise<void> {
-  const save: Save = { controller: new AbortController(), done: Promise.resolve() };
+export function trackUiSave(key: string, run: (signal: AbortSignal) => Promise<void>): Promise<void> {
+  const save: Save = { key, controller: new AbortController(), done: Promise.resolve() };
   saves.add(save);
   save.done = (async () => {
     try {
@@ -37,8 +38,14 @@ export function trackUiSave(run: (signal: AbortSignal) => Promise<void>): Promis
   return save.done;
 }
 
+/** Op keys of the saves still on the wire. */
+export function uiSaveKeys(): Set<string> {
+  return new Set([...saves].map((save) => save.key));
+}
+
+/** Distinct changes on the wire (two saves of one record count once). */
 export function countUiSaves(): number {
-  return saves.size;
+  return uiSaveKeys().size;
 }
 
 /** Resolves once every save tracked so far (and any started meanwhile) has settled. */

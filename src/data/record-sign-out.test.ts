@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 
+import { recordOpKey } from '@/core/record-outbox';
+
 import { accountWriteSignal, closeAccountWrites, reopenAccountWrites } from './account-writes';
 import { leaveDeviceSession } from './auth';
 import { createMemoryLocalStore, setLocalStoreForTests } from './local-store';
@@ -11,7 +13,12 @@ import {
   recordOutboxEpoch,
   saveOutboxWeight,
 } from './record-outbox';
-import { ensureRecordSignOutRegistered, flushRecordOutbox, settleRecordOutbox } from './record-sign-out';
+import {
+  countRecordPending,
+  ensureRecordSignOutRegistered,
+  flushRecordOutbox,
+  settleRecordOutbox,
+} from './record-sign-out';
 import { abortUiSaves, countUiSaves, settleUiSaves, trackUiSave } from './ui-saves';
 
 /** Uploads that reached the "server" (not cancelled first), in order. */
@@ -155,7 +162,7 @@ describe('leaving with a UI save still on the wire (B1): counted, never silently
   /** What the record store does for one save: tracked; a failure is queued in the outbox before it finishes. */
   function uiSave(id: string, upload: (signal: AbortSignal) => Promise<void>): Promise<void> {
     const startedAt = recordOutboxEpoch();
-    return trackUiSave(async (signal) => {
+    return trackUiSave(recordOpKey('weight', id), async (signal) => {
       try {
         await upload(signal);
       } catch {
@@ -247,6 +254,99 @@ describe('leaving with a UI save still on the wire (B1): counted, never silently
     expect(aborted).toBe(true);
     reopenAccountWrites();
     await expect(countRecordOutbox(user)).resolves.toBe(0);
+  });
+});
+
+describe('N counts each change once (outbox + UI saves, by op id)', () => {
+  const weight = { id: 'w-1', weightKg: 70.1, ...day };
+
+  beforeEach(() => {
+    setLocalStoreForTests(createMemoryLocalStore());
+  });
+
+  afterEach(async () => {
+    abortUiSaves();
+    await settleUiSaves();
+    setLocalStoreForTests(null);
+  });
+
+  it('(a) the same change in the outbox and still tracked as a UI save counts once', async () => {
+    const wire = gateOf();
+    // The failed save is queued, but its UI save has not finished yet (and a retry of a queued row looks the same).
+    await saveOutboxWeight(user, weight);
+    void trackUiSave(recordOpKey('weight', 'w-1'), async () => wire.promise);
+    await expect(countRecordOutbox(user)).resolves.toBe(1);
+    expect(countUiSaves()).toBe(1);
+    await expect(countRecordPending(user)).resolves.toBe(1);
+    await expect(countRecordPending(null)).resolves.toBe(1);
+    wire.open();
+  });
+
+  it('(a) a different change on the wire still adds, and the same id of another kind is another change', async () => {
+    const wire = gateOf();
+    await saveOutboxWeight(user, weight);
+    void trackUiSave(recordOpKey('weight', 'w-1'), async () => wire.promise);
+    void trackUiSave(recordOpKey('weight', 'w-2'), async () => wire.promise);
+    void trackUiSave(recordOpKey('study', 'w-1'), async () => wire.promise);
+    await expect(countRecordPending(user)).resolves.toBe(3);
+    wire.open();
+  });
+
+  it('(b) a change only in the outbox, or only on the wire, counts 1', async () => {
+    await saveOutboxWeight(user, weight);
+    await expect(countRecordPending(user)).resolves.toBe(1);
+    await clearRecordOutbox(user);
+    await expect(countRecordPending(user)).resolves.toBe(0);
+    const wire = gateOf();
+    void trackUiSave(recordOpKey('weight', 'w-1'), async () => wire.promise);
+    await expect(countRecordPending(user)).resolves.toBe(1);
+    wire.open();
+  });
+
+  it('(c) an unreadable queue counts 1, never 0, and is added to what can be matched', async () => {
+    const store = createMemoryLocalStore();
+    setLocalStoreForTests(store);
+    await store.setItem(`viastela.record-outbox.v1.${user}`, '{not json');
+    await expect(countRecordPending(user)).resolves.toBe(1);
+    const wire = gateOf();
+    void trackUiSave(recordOpKey('weight', 'w-1'), async () => wire.promise);
+    await expect(countRecordPending(user)).resolves.toBe(2);
+    wire.open();
+  });
+
+  it('(c) a storage that throws counts 1, for one user and for the whole device', async () => {
+    const store = createMemoryLocalStore();
+    setLocalStoreForTests({
+      ...store,
+      getItem: async () => {
+        throw new Error('storage down');
+      },
+      getAllKeys: async () => {
+        throw new Error('storage down');
+      },
+    });
+    await expect(countRecordPending(user)).resolves.toBe(1);
+    await expect(countRecordPending(null)).resolves.toBe(1);
+  });
+
+  it.each(['{}', 'null', '[]', '123', '"x"', '{"weights":{}}'])('(d) valid JSON %s that is not a queue counts 1', async (raw) => {
+    const store = createMemoryLocalStore();
+    setLocalStoreForTests(store);
+    await store.setItem(`viastela.record-outbox.v1.${user}`, raw);
+    await expect(countRecordPending(user)).resolves.toBe(1);
+    await expect(countRecordPending(null)).resolves.toBe(1);
+  });
+
+  it('through sign-out: a save that failed (queued, still tracked) blocks with N = 1, not 2', async () => {
+    ensureRecordSignOutRegistered();
+    const wire = gateOf();
+    await saveOutboxWeight(user, weight);
+    void trackUiSave(recordOpKey('weight', 'w-1'), async () => wire.promise);
+    await expect(leaveDeviceSession(user, async () => {}, { timeoutMs: 40 })).resolves.toEqual({
+      status: 'blocked',
+      pending: 1,
+    });
+    wire.open();
   });
 });
 

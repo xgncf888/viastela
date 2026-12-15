@@ -1,6 +1,8 @@
 import {
   EMPTY_OUTBOX,
+  outboxOpKeys,
   parseOutboxJson,
+  parseOutboxStrict,
   removeOutboxItem,
   upsertOutboxItem,
   type OutboxSnapshot,
@@ -80,24 +82,40 @@ function enqueueAllowed(startedAtEpoch: number | undefined): () => boolean {
   return () => !accountWritesClosed() && (startedAtEpoch === undefined || startedAtEpoch === clearEpoch);
 }
 
-function snapshotSize(snapshot: OutboxSnapshot): number {
-  return snapshot.weights.length + snapshot.trainingSets.length + snapshot.studyRecords.length;
-}
+/** What sign-out would drop from the outbox: the op keys it holds, plus how many queues could not be read. */
+export type PendingRecordOps = { keys: Set<string>; unknown: number };
 
 /**
- * Records that failed to save for a network reason and would be dropped by sign-out.
- * `null` (no live session) counts every account's outbox, because that sign-out clears all of them.
+ * Records that failed to save for a network reason and would be dropped by sign-out, as op keys.
+ * `null` (no live session) reads every account's outbox, because that sign-out clears all of them.
+ * A queue that cannot be read (storage error, broken JSON, not a queue) adds 1 to `unknown`, never 0.
  */
-export async function countRecordOutbox(userId: string | null): Promise<number> {
-  if (userId) return snapshotSize(await readRecordOutbox(userId));
+export async function pendingRecordOps(userId: string | null): Promise<PendingRecordOps> {
+  const pending: PendingRecordOps = { keys: new Set(), unknown: 0 };
   try {
     const store = await localStore();
-    const keys = (await store.getAllKeys()).filter((key) => key.startsWith(PREFIX));
-    const sizes = await Promise.all(keys.map(async (key) => snapshotSize(parseOutboxJson(await store.getItem(key)))));
-    return sizes.reduce((sum, value) => sum + value, 0);
+    const storageKeys = userId
+      ? [recordOutboxKey(userId)]
+      : (await store.getAllKeys()).filter((key) => key.startsWith(PREFIX));
+    for (const storageKey of storageKeys) {
+      let snapshot: OutboxSnapshot | null;
+      try {
+        snapshot = parseOutboxStrict(await store.getItem(storageKey));
+      } catch {
+        snapshot = null;
+      }
+      if (snapshot) for (const key of outboxOpKeys(snapshot)) pending.keys.add(key);
+      else pending.unknown += 1;
+    }
   } catch {
-    return 0;
+    pending.unknown += 1;
   }
+  return pending;
+}
+
+export async function countRecordOutbox(userId: string | null): Promise<number> {
+  const { keys, unknown } = await pendingRecordOps(userId);
+  return keys.size + unknown;
 }
 
 export async function saveOutboxWeight(userId: string, record: WeightRecord, startedAtEpoch?: number): Promise<void> {
