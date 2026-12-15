@@ -43,6 +43,7 @@ import {
   spinCoupleWishGacha,
 } from '@/core/bookkeeping';
 import { CHAT_MAX, clampToLimit } from '@/core/input-limits';
+import { hasChatBeenCleared } from '@/core/studio-merge';
 import { formatMonthDay, weekdayLabel } from '@/core/local-day';
 import {
   addLedgerTransaction,
@@ -79,6 +80,7 @@ import { recordPledgeReward } from '@/data/life-gamification';
 import { readEffectiveTimePricing, subscribeTimePricingStore } from '@/data/time-pricing';
 
 import { CharCounter } from './CharCounter';
+import { ChatClearedNote } from './ChatClearedNote';
 import { Text } from './Text';
 import { theme } from './theme';
 import { useTheme } from './ThemeProvider';
@@ -2036,6 +2038,9 @@ export function BookkeepingLedgerHub({
           </View>
 
           <View style={{ gap: 6, maxHeight: 210 }}>
+            {hasChatBeenCleared(state.chatClearedCount) ? (
+              <ChatClearedNote count={state.chatClearedCount ?? null} />
+            ) : null}
             {chatMessages.slice(-6).map((msg) => {
               const isMe = msg.sender === 'me';
               const isSys = msg.sender === 'system';
