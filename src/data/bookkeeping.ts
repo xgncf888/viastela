@@ -32,9 +32,9 @@ import {
   type RecurringLedgerRule,
   type WealthPlanConfig,
 } from '@/core/bookkeeping';
-import { newClientId } from '@/core/client-id';
 
 import { getSupabase } from './client';
+import { newClientId } from './client-id';
 import { createPersistedStore, createPersistedStoreBus, type PersistedStoreListener } from './persisted-store';
 import {
   enqueueCurrentSettingsMutation,

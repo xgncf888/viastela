@@ -1,4 +1,3 @@
-import { newClientId } from '@/core/client-id';
 import {
   DEFAULT_PLEDGE_VAULT,
   DEFAULT_SANCTUARY_STAGE_STATE,
@@ -8,6 +7,7 @@ import {
   type TimeCapsuleItem,
 } from '@/core/life-gamification';
 
+import { newClientId } from './client-id';
 import { createPersistedStore, createPersistedStoreBus, type PersistedStoreListener } from './persisted-store';
 import { enqueueCurrentSettingsMutation, isApplyingRemoteStudioPatch } from './studio-sync';
 import { STUDIO_STORE_KEYS } from './studio-storage-keys';

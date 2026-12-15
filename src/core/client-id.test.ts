@@ -1,73 +1,54 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 
-import { CLIENT_ID_RANDOM_LENGTH, clientIdTimestamp, newClientId } from './client-id';
-
-const cryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
-
-function setCrypto(value: unknown): void {
-  Object.defineProperty(globalThis, 'crypto', { value, configurable: true, writable: true });
-}
+import { CLIENT_ID_RANDOM_LENGTH, clientIdTimestamp, composeClientId } from './client-id';
 
 afterEach(() => {
   jest.restoreAllMocks();
-  if (cryptoDescriptor) Object.defineProperty(globalThis, 'crypto', cryptoDescriptor);
 });
 
-describe('newClientId', () => {
+/** A deterministic byte source: round 1 returns `rounds[0]`, round 2 `rounds[1]`, ... (the last one repeats). */
+function source(...rounds: ((index: number) => number)[]) {
+  let call = 0;
+  const fill = (bytes: Uint8Array) => {
+    const round = rounds[Math.min(call, rounds.length - 1)] ?? (() => 0);
+    call += 1;
+    bytes.forEach((_, index) => {
+      bytes[index] = round(index);
+    });
+  };
+  return { fill, calls: () => call };
+}
+
+describe('composeClientId', () => {
   it('is prefix-ms-random with at least 12 base36 characters', () => {
     jest.spyOn(Date, 'now').mockReturnValue(1766000000000);
-    const id = newClientId('chat');
+    const id = composeClientId('chat', source((i) => i * 7).fill);
     expect(id).toMatch(/^chat-1766000000000-[0-9a-z]{12,}$/);
     expect(id.split('-')[2]?.length).toBeGreaterThanOrEqual(CLIENT_ID_RANDOM_LENGTH);
   });
 
   it('keeps a prefix that has dashes', () => {
     jest.spyOn(Date, 'now').mockReturnValue(1766000000000);
-    expect(newClientId('chat-sys')).toMatch(/^chat-sys-1766000000000-[0-9a-z]{12}$/);
-  });
-
-  it('gives 10,000 different ids inside one millisecond', () => {
-    jest.spyOn(Date, 'now').mockReturnValue(1766000000000);
-    const ids = new Set<string>();
-    for (let index = 0; index < 10_000; index += 1) ids.add(newClientId('chat'));
-    expect(ids.size).toBe(10_000);
+    expect(composeClientId('chat-sys', source((i) => i).fill)).toMatch(/^chat-sys-1766000000000-[0-9a-z]{12}$/);
   });
 
   it('discards bytes 252..255 and maps 0..35 to 0-9a-z in order', () => {
     jest.spyOn(Date, 'now').mockReturnValue(1766000000000);
-    let call = 0;
-    setCrypto({
-      getRandomValues: (bytes: Uint8Array) => {
-        call += 1;
-        // First round is all rejected values; the second is 0, 1, 2, ... so the id spells out the alphabet.
-        bytes.forEach((_, index) => {
-          bytes[index] = call === 1 ? 252 + (index % 4) : index;
-        });
-        return bytes;
-      },
-    });
-    expect(newClientId('cap')).toBe('cap-1766000000000-0123456789ab');
-    expect(call).toBe(2);
+    // Round one is all rejected values; round two is 0, 1, 2, ... so the id spells out the alphabet.
+    const bytes = source((i) => 252 + (i % 4), (i) => i);
+    expect(composeClientId('cap', bytes.fill)).toBe('cap-1766000000000-0123456789ab');
+    expect(bytes.calls()).toBe(2);
   });
 
   it('maps an accepted byte above 35 back into the alphabet (36 -> 0, 251 -> z)', () => {
     jest.spyOn(Date, 'now').mockReturnValue(1766000000000);
-    setCrypto({
-      getRandomValues: (bytes: Uint8Array) => {
-        bytes.fill(251);
-        bytes[0] = 36;
-        return bytes;
-      },
-    });
-    expect(newClientId('cap')).toBe('cap-1766000000000-0zzzzzzzzzzz');
+    const bytes = source((i) => (i === 0 ? 36 : 251));
+    expect(composeClientId('cap', bytes.fill)).toBe('cap-1766000000000-0zzzzzzzzzzz');
   });
 
-  it('throws, and does not fall back to Math.random, when there is no crypto', () => {
+  it('does not use Math.random', () => {
     const random = jest.spyOn(Math, 'random');
-    setCrypto(undefined);
-    expect(() => newClientId('chat')).toThrow('crypto.getRandomValues');
-    setCrypto({});
-    expect(() => newClientId('chat')).toThrow('crypto.getRandomValues');
+    composeClientId('chat', source((i) => i).fill);
     expect(random).not.toHaveBeenCalled();
   });
 });
@@ -84,8 +65,9 @@ describe('clientIdTimestamp', () => {
     expect(clientIdTimestamp('chat-1766000000004-123456789012')).toBe(1766000000004);
   });
 
-  it('returns null for seeds and ids with no time part', () => {
+  it('returns null for seed ids and ids with no time part', () => {
     expect(clientIdTimestamp('chat-seed-1')).toBeNull();
+    expect(clientIdTimestamp('chat-seed-2')).toBeNull();
     expect(clientIdTimestamp('cap-2026-yearend')).toBeNull();
     expect(clientIdTimestamp('cap-unlocked-milestone')).toBeNull();
     expect(clientIdTimestamp('')).toBeNull();
