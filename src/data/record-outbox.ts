@@ -12,6 +12,7 @@ import type { TrainingSet } from '@/core/training';
 import type { WeightRecord } from '@/core/weight-stats';
 
 import { accountWritesClosed } from './account-writes';
+import { deviceWriteTicket, storageWriteRefused } from '@/core/device-leaving';
 import { localStore } from './local-store';
 import { createPersistedStoreBus, type PersistedStoreListener } from './persisted-store';
 
@@ -45,6 +46,8 @@ export async function readRecordOutbox(userId: string): Promise<OutboxSnapshot> 
 
 async function writeRecordOutbox(userId: string, snapshot: OutboxSnapshot): Promise<void> {
   if (userId.trim().length === 0) return;
+  // The device is leaving this account: the queue is the cleanup's to drop, never to write (device-leaving.ts).
+  const ticket = deviceWriteTicket();
   try {
     const store = await localStore();
     const isEmpty =
@@ -53,7 +56,7 @@ async function writeRecordOutbox(userId: string, snapshot: OutboxSnapshot): Prom
       snapshot.studyRecords.length === 0;
     if (isEmpty) {
       await store.removeItem(recordOutboxKey(userId));
-    } else {
+    } else if (!storageWriteRefused(recordOutboxKey(userId), ticket)) {
       await store.setItem(recordOutboxKey(userId), JSON.stringify(snapshot));
     }
   } catch {

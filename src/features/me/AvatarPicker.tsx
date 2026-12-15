@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Image, Pressable, StyleSheet } from 'react-native';
 
 import { readCrayonAvatar, writeCrayonAvatar } from '@/data/crayon-avatar';
+import { useInteractionLocked } from '@/ui/interaction-lock';
 import { Row, Stack } from '@/ui/layout';
 import { Text } from '@/ui/Text';
 import { useTheme } from '@/ui/ThemeProvider';
@@ -30,6 +31,7 @@ export function AvatarPicker() {
   const [avatarId, setAvatarId] = useState<CrayonPortraitId>(DEFAULT_CRAYON_AVATAR);
   const [open, setOpen] = useState(false);
   const picked = useRef(false);
+  const locked = useInteractionLocked();
 
   useEffect(() => {
     let live = true;
@@ -53,7 +55,8 @@ export function AvatarPicker() {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="更换头像"
-        accessibilityState={{ expanded: open }}
+        accessibilityState={{ expanded: open, disabled: locked }}
+        disabled={locked}
         testID="me-avatar"
         onPress={() => setOpen((value) => !value)}
         style={portraitFrame(true, color.accent)}
@@ -77,7 +80,8 @@ export function AvatarPicker() {
                   key={portrait.id}
                   accessibilityRole="button"
                   accessibilityLabel={portrait.label}
-                  accessibilityState={{ selected }}
+                  accessibilityState={{ selected, disabled: locked }}
+                  disabled={locked}
                   testID={`me-avatar-option-${portrait.id}`}
                   onPress={() => choose(portrait.id)}
                   style={portraitFrame(selected, selected ? color.accent : color.line)}

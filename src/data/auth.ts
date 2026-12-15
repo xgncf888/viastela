@@ -1,6 +1,7 @@
 import type { Session } from '@supabase/supabase-js';
 
 import { configuredSupabaseUrl, isSupabaseConfigured, saveCustomSupabaseEnv } from '@/config/env';
+import { holdStorageKeys } from '@/core/storage-hold';
 import {
   hasStoredRemoteSession,
   isLocalOfflineUser,
@@ -13,13 +14,28 @@ import {
 import { closeAccountWrites, reopenAccountWrites } from './account-writes';
 import { countUiSaves } from './ui-saves';
 import { getSupabase, resetSupabaseClient } from './client';
+import {
+  beginDeviceLeaving,
+  deviceLeavingState,
+  endDeviceLeaving,
+  failDeviceLeaving,
+  isDeviceLeaving,
+  subscribeDeviceLeaving,
+} from '@/core/device-leaving';
 import { clearLocalDb } from './local-db';
 import { localStore } from './local-store';
 import { currentOrigin, oauthRedirectTo, type OAuthProvider } from './oauth';
+import { forgetPersistedMemory } from './persisted-store';
 import { clearQuoteCache } from './quoteCache';
-import { clearAllRecordOutboxes, clearRecordOutbox } from './record-outbox';
+import { clearAllRecordOutboxes, clearRecordOutbox, recordOutboxKey } from './record-outbox';
 import { clearServiceWorkerRuntimeCache } from './runtime-cache';
-import { isAnyStudioOutboxKey, isStudioOrphanKey, SIGN_OUT_CLEARED_KEYS } from './studio-storage-keys';
+import {
+  isAnyStudioOutboxKey,
+  isStudioOrphanKey,
+  isStudioOutboxKeyToClear,
+  SIGN_OUT_CLEARED_KEYS,
+  SIGN_OUT_PENDING_KEY,
+} from './studio-storage-keys';
 
 export type AuthSession = {
   userId: string;
@@ -350,6 +366,8 @@ export function subscribeAuth(listener: AuthListener): () => void {
         emit(realSession);
         return;
       }
+      // Signing out: the signed-out state is published by leaveDeviceSession once the cleanup has finished.
+      if (isDeviceLeaving()) return;
       if (isLocalModeSelected()) {
         emit(buildLocalAuthSession());
         return;
@@ -368,6 +386,10 @@ export function subscribeAuth(listener: AuthListener): () => void {
       emit(realSession);
       return;
     }
+    // SIGNED_OUT arrives while auth.signOut() runs, before this device is cleared. Publishing it now would take the
+    // person to /login with the account's data still on the device (P0 sign-out race); leaveDeviceSession publishes it
+    // once the cleanup has finished.
+    if (isDeviceLeaving()) return;
     if (isLocalModeSelected()) {
       emit(buildLocalAuthSession());
       return;
@@ -428,13 +450,216 @@ async function sessionUserId(): Promise<string | null> {
 }
 
 /**
+ * The sign-out cleanup threw, or account data was still on the device after it. The device stays in the leaving
+ * state (nothing of the account is stored, /login is not shown) until 「重试」 or the next start finishes it.
+ */
+export class SignOutCleanupError extends Error {
+  readonly keysLeft: readonly string[];
+
+  constructor(keysLeft: readonly string[], cause?: unknown) {
+    super(keysLeft.length > 0 ? 'Sign-out cleanup left account data: ' + keysLeft.join(', ') : 'Sign-out cleanup failed');
+    this.name = 'SignOutCleanupError';
+    this.keysLeft = keysLeft;
+    if (cause !== undefined) (this as { cause?: unknown }).cause = cause;
+  }
+}
+
+export function isSignOutCleanupError(error: unknown): error is SignOutCleanupError {
+  return error instanceof SignOutCleanupError;
+}
+
+/**
+ * What the sign-out buttons show: `syncing` from the tap through the pre-sign-out push, `leaving` from the moment
+ * the device starts leaving until the signed-out state is published, `failed` while a cleanup that failed waits
+ * for 「重试」. Every button on screen is disabled unless idle.
+ */
+export type SignOutUiState = 'idle' | 'syncing' | 'leaving' | 'failed';
+
+let signOutBusy = false;
+const signOutUiListeners = new Set<() => void>();
+
+function setSignOutBusy(next: boolean): void {
+  if (signOutBusy === next) return;
+  signOutBusy = next;
+  for (const listener of [...signOutUiListeners]) listener();
+}
+
+export function signOutUiState(): SignOutUiState {
+  const leaving = deviceLeavingState();
+  if (leaving === 'failed') return 'failed';
+  if (leaving === 'leaving') return 'leaving';
+  return signOutBusy ? 'syncing' : 'idle';
+}
+
+export function subscribeSignOutUi(listener: () => void): () => void {
+  signOutUiListeners.add(listener);
+  const off = subscribeDeviceLeaving(listener);
+  return () => {
+    signOutUiListeners.delete(listener);
+    off();
+  };
+}
+
+/**
+ * The "a sign-out started and has not finished clearing this device" marker. Written before auth.signOut() runs,
+ * removed once the cleanup has finished. A start that finds it reruns the cleanup before anything renders
+ * (finishInterruptedSignOut). The value is the account whose outbox goes (`null`: none, as with an expired session).
+ */
+type SignOutMarker = { userId: string | null };
+
+/** The leaving account, in memory too, for when the marker cannot be written or read back. */
+let leavingUserId: string | null = null;
+
+async function writeSignOutMarker(userId: string | null): Promise<void> {
+  const raw = JSON.stringify({ userId } satisfies SignOutMarker);
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(SIGN_OUT_PENDING_KEY, raw);
+  } catch {
+    // Ignore storage errors; the local store below is the native copy.
+  }
+  try {
+    await (await localStore()).setItem(SIGN_OUT_PENDING_KEY, raw);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+async function readSignOutMarker(): Promise<SignOutMarker | null> {
+  let raw: string | null = null;
+  try {
+    if (typeof localStorage !== 'undefined') raw = localStorage.getItem(SIGN_OUT_PENDING_KEY);
+  } catch {
+    raw = null;
+  }
+  try {
+    if (raw === null) raw = await (await localStore()).getItem(SIGN_OUT_PENDING_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  if (raw === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    const userId = (parsed as { userId?: unknown } | null)?.userId;
+    return { userId: typeof userId === 'string' && userId.trim() ? userId : null };
+  } catch {
+    // Unreadable: clear the fixed keys and keep every outbox (the safe side, same as an expired session).
+    return { userId: null };
+  }
+}
+
+async function clearSignOutMarker(): Promise<void> {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(SIGN_OUT_PENDING_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  try {
+    await (await localStore()).removeItem(SIGN_OUT_PENDING_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+/** The keys this sign-out removes: the one list plus the leaving account's outboxes (none without a user id). */
+function isAccountKeyToClear(key: string, userId: string | null): boolean {
+  if (SIGN_OUT_CLEARED_KEYS.includes(key)) return true;
+  if (!userId) return false;
+  return isStudioOutboxKeyToClear(key, userId) || key === recordOutboxKey(userId);
+}
+
+/** Every stored key (localStorage and the local store) that sign-out should have removed. Unreadable storage is reported, never 0. */
+async function accountKeysLeft(userId: string | null): Promise<string[]> {
+  const left = new Set<string>();
+  try {
+    if (typeof localStorage !== 'undefined') {
+      for (let idx = 0; idx < localStorage.length; idx += 1) {
+        const key = localStorage.key(idx);
+        if (key && isAccountKeyToClear(key, userId)) left.add(key);
+      }
+    }
+  } catch {
+    left.add('(localStorage unreadable)');
+  }
+  try {
+    for (const key of await (await localStore()).getAllKeys()) if (isAccountKeyToClear(key, userId)) left.add(key);
+  } catch {
+    left.add('(local store unreadable)');
+  }
+  return [...left];
+}
+
+/** Removes the one list directly, whatever cleanups are registered (the Studio chunk or the signed-in layout may never have loaded). */
+async function sweepAccountKeys(userId: string | null): Promise<void> {
+  const doomed = await accountKeysLeft(userId);
+  if (typeof localStorage !== 'undefined') for (const key of doomed) localStorage.removeItem(key);
+  const store = await localStore();
+  await Promise.all(doomed.map((key) => store.removeItem(key)));
+}
+
+/**
+ * In-memory session state that must not outlive a sign-out whatever path the clear took (studio-sync.ts registers the
+ * owner gate and its hydrated account when it loads). Run by every cleanup, after the registered cleanups.
+ */
+const signOutMemoryResets = new Set<() => void>();
+
+export function registerSignOutMemoryReset(reset: () => void): void {
+  signOutMemoryResets.add(reset);
+}
+
+/**
+ * Clears this device of the leaving account, in this order: the registered duties (Studio: memory, keys, owner; with
+ * none registered, as at app start, a direct sweep of the one key list), the record outbox and the quote cache, the in-memory store copies, and only
+ * then the service worker cache (slow: caches.keys() must never hold up the data clear). Every step runs even if
+ * an earlier one throws. It succeeds only when no account key is left on the device; otherwise it throws
+ * SignOutCleanupError.
+ */
+async function clearDeviceForAccount(userId: string | null): Promise<void> {
+  const failures: unknown[] = [];
+  const step = async (work: () => Promise<void>): Promise<void> => {
+    try {
+      await work();
+    } catch (error) {
+      failures.push(error);
+    }
+  };
+  await Promise.all([...signOutCleanups].map((fn) => step(() => fn(userId))));
+  // Nothing registered (app start, before the signed-in layout mounts): remove the one list directly.
+  if (signOutCleanups.size === 0) await step(() => sweepAccountKeys(userId));
+  if (userId) {
+    await step(() => clearQuoteCache(userId));
+    await step(() => clearRecordOutbox(userId));
+  } else {
+    // No user id (e.g. an expired session): no outbox is deleted; another account cannot read this one's key.
+    await step(() => clearQuoteCache());
+  }
+  forgetPersistedMemory();
+  for (const reset of signOutMemoryResets) await step(async () => reset());
+  // The owner guard's local-mode hold ends with the account's data (with or without the Studio chunk loaded): the
+  // next owner check starts from a cleared device.
+  holdStorageKeys(null);
+  await step(() => clearServiceWorkerRuntimeCache());
+  const left = await accountKeysLeft(userId);
+  if (failures.length > 0 || left.length > 0) throw new SignOutCleanupError(left, failures[0]);
+}
+
+/** Cleanup finished: forget the marker, store again, then (and only then) tell the app it is signed out. */
+async function finishLeave(publishSignedOut: boolean): Promise<void> {
+  await clearSignOutMarker();
+  leavingUserId = null;
+  endDeviceLeaving();
+  if (publishSignedOut) publish(null);
+}
+
+/**
  * Signs this device out without silently losing unsynced data:
  * 1. While the token still exists, push every pending queue once (at most `timeoutMs`, no retries).
  * 2. If anything is still pending, stop and return `blocked` with the count. Nothing is signed out or cleared.
  *    Saves still on the wire (UI saves) are waited for in step 1 and counted here; they are never aborted by it.
- * 3. Otherwise (or with `discardPending`): abort every account write and wait for it to unwind, drop the
- *    queues (discard only), call `auth.signOut()`, then clear this device. The clears are in `finally`,
- *    so a thrown sign-out still drops that user's prices and queues.
+ * 3. Otherwise (or with `discardPending`): leave: the marker is written and the device-leaving state starts (nothing of the account is
+ *    stored from here on), writes are aborted and the queues dropped, `auth.signOut()` runs, and the device is cleared (clearDeviceForAccount). The signed-out
+ *    state, and with it /login, is published only after that. A thrown sign-out still clears the device.
+ * 4. If the cleanup fails, this throws SignOutCleanupError and the device stays leaving: no /login, nothing stored,
+ *    「重试」 (retrySignOutCleanup) or the next start (finishInterruptedSignOut) finishes it.
  */
 export async function leaveDeviceSession(
   userId: string | null,
@@ -456,7 +681,13 @@ export async function leaveDeviceSession(
     const late = countUiSaves();
     if (late > 0) return { status: 'blocked', pending: Math.max(late, await countSignOutPending(userId)) };
   }
+  // The leave begins (Mason): first the marker (so an interrupted leave is finished at the next start), then the
+  // device-leaving state, so nothing of this account is stored from here on, then the writes in flight are aborted.
+  leavingUserId = userId;
+  await writeSignOutMarker(userId);
+  beginDeviceLeaving();
   closeAccountWrites();
+  let signOutError: unknown = null;
   try {
     await settlePendingPushes();
     if (options.discardPending) {
@@ -471,22 +702,80 @@ export async function leaveDeviceSession(
     } catch (error) {
       // No null emit will consume the flag when sign-out fails; a later real expiry must not read as explicit.
       takeExplicitLeave();
-      throw error;
-    } finally {
-      await clearServiceWorkerRuntimeCache();
-      await Promise.all([...signOutCleanups].map((fn) => fn(userId)));
-      if (userId) {
-        await clearQuoteCache(userId);
-        await clearRecordOutbox(userId);
-      } else {
-        // No user id (e.g. an expired session): no outbox is deleted; another account cannot read this one's key.
-        await clearQuoteCache();
-      }
+      signOutError = error;
     }
+    try {
+      await clearDeviceForAccount(userId);
+    } catch (error) {
+      failDeviceLeaving();
+      throw error;
+    }
+    // A failed auth.signOut() leaves the session in place: the app is not told it is signed out.
+    await finishLeave(signOutError === null);
   } finally {
     reopenAccountWrites();
   }
+  if (signOutError !== null) throw signOutError;
   return { status: 'signed-out' };
+}
+
+/** 「重试」 after a failed cleanup: runs the whole cleanup again for the same account, then publishes signed-out. */
+export async function retrySignOutCleanup(): Promise<void> {
+  if (deviceLeavingState() !== 'failed') return;
+  const marker = await readSignOutMarker();
+  const userId = marker ? marker.userId : leavingUserId;
+  setSignOutBusy(true);
+  beginDeviceLeaving();
+  closeAccountWrites();
+  try {
+    await clearDeviceForAccount(userId);
+  } catch (error) {
+    failDeviceLeaving();
+    throw error;
+  } finally {
+    reopenAccountWrites();
+    setSignOutBusy(false);
+  }
+  await finishLeave(true);
+}
+
+/** `none`: no interrupted sign-out. `cleaned`: one was found and finished. `failed`: still not clean (marker kept). */
+export type InterruptedSignOutResult = 'none' | 'cleaned' | 'failed';
+
+/**
+ * App start, before anything renders (local mode too): a sign-out that was interrupted (page closed or reloaded, app
+ * killed, cleanup threw) left the marker. Finish it: the stored session goes too (the person had asked to sign out),
+ * then the device is cleared of that account. If it still fails, the marker stays, the device stays leaving (nothing
+ * stored, nothing pushed) and the app shows the failure state with 「重试」 (retrySignOutCleanup).
+ * No marker means no sign-out: an account's data without a session (an expired session) is left alone here.
+ */
+export async function finishInterruptedSignOut(): Promise<InterruptedSignOutResult> {
+  const marker = await readSignOutMarker();
+  if (!marker) return 'none';
+  leavingUserId = marker.userId;
+  beginDeviceLeaving();
+  closeAccountWrites();
+  try {
+    const sessionKeys = new Set([
+      supabaseAuthStorageKey(configuredSupabaseUrl()),
+      supabaseAuthStorageKey('http://127.0.0.1:54321'),
+    ]);
+    try {
+      if (typeof localStorage !== 'undefined') for (const key of sessionKeys) localStorage.removeItem(key);
+      const store = await localStore();
+      await Promise.all([...sessionKeys].map((key) => store.removeItem(key)));
+    } catch {
+      // Ignore storage errors; the cleanup below is what must not be skipped.
+    }
+    await clearDeviceForAccount(marker.userId);
+  } catch {
+    failDeviceLeaving();
+    return 'failed';
+  } finally {
+    reopenAccountWrites();
+  }
+  await finishLeave(false);
+  return 'cleaned';
 }
 
 /** Leaves dev local mode and keeps the on-device records. */
@@ -547,32 +836,43 @@ export async function signOut(options: { discardPending?: boolean; timeoutMs?: n
     await leaveLocalMode();
     return { status: 'signed-out' };
   }
-  const userId = await sessionUserId();
-  const result = await leaveDeviceSession(
-    userId,
-    async () => {
-      const { error } = await getSupabase().auth.signOut();
-      if (!error) return;
-      // Offline: the global revoke cannot reach the server. Still end the session on this device.
-      const local = await getSupabase().auth.signOut({ scope: 'local' });
-      if (local.error) throw error;
-    },
-    options,
-  );
-  // Without an auth subscription (no stored session at boot) nobody hears SIGNED_OUT; publish it ourselves.
-  if (result.status === 'signed-out' && activeAuthSession) publish(null);
-  return result;
+  // Synchronous with the tap: every button is disabled before anything else runs.
+  setSignOutBusy(true);
+  try {
+    const userId = await sessionUserId();
+    const result = await leaveDeviceSession(
+      userId,
+      async () => {
+        const { error } = await getSupabase().auth.signOut();
+        if (!error) return;
+        // Offline: the global revoke cannot reach the server. Still end the session on this device.
+        const local = await getSupabase().auth.signOut({ scope: 'local' });
+        if (local.error) throw error;
+      },
+      options,
+    );
+    // leaveDeviceSession already published signed-out (only after the cleanup); this is a no-op safety net.
+    if (result.status === 'signed-out' && activeAuthSession) publish(null);
+    return result;
+  } finally {
+    setSignOutBusy(false);
+  }
 }
 
 /** Device-only sign-out after account deletion: the cloud rows are gone, so queues are dropped without a push. */
 export async function signOutLocal(): Promise<void> {
-  const userId = await sessionUserId();
-  await leaveDeviceSession(
-    userId,
-    async () => {
-      const { error } = await getSupabase().auth.signOut({ scope: 'local' });
-      if (error) throw error;
-    },
-    { discardPending: true },
-  );
+  setSignOutBusy(true);
+  try {
+    const userId = await sessionUserId();
+    await leaveDeviceSession(
+      userId,
+      async () => {
+        const { error } = await getSupabase().auth.signOut({ scope: 'local' });
+        if (error) throw error;
+      },
+      { discardPending: true },
+    );
+  } finally {
+    setSignOutBusy(false);
+  }
 }

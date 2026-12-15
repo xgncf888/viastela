@@ -62,6 +62,7 @@ jest.mock('@/ui/chrome', () => ({
 
 jest.mock('@/data/auth', () => ({
   signOut: async () => undefined,
+  signOutUiState: () => 'idle',
   isLocalOnlySession: () => false,
   leaveLocalMode: async () => undefined,
   clearLocalModeData: async () => undefined,

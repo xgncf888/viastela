@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
+import { useInteractionLocked } from './interaction-lock';
 import { washPressStyle } from './press';
 import { Text } from './Text';
 import { theme as baseTheme } from './theme';
@@ -44,6 +45,7 @@ export function ListRow({
 }) {
   const theme = useTheme();
   const reducedMotion = useReducedMotion() === true;
+  const locked = useInteractionLocked();
   const body = (
     <>
       <View style={styles.item}>
@@ -80,9 +82,10 @@ export function ListRow({
   if (onPress) {
     return (
       <Pressable
+        disabled={locked}
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
-        accessibilityState={expanded == null ? undefined : { expanded }}
+        accessibilityState={expanded == null ? (locked ? { disabled: true } : undefined) : { expanded, disabled: locked }}
         aria-expanded={expanded}
         onPress={onPress}
         style={({ pressed }) => [

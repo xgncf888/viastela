@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 
+import { useInteractionLocked } from './interaction-lock';
 import { immediatePressProps, solidPressStyle, pressTransition } from './press';
 import { Text } from './Text';
 import { theme as baseTheme } from './theme';
@@ -88,7 +89,8 @@ export function Button({
     setSeenLoading(loading);
     setLocked(lockedButtonMinWidth(measured, loading));
   }
-  const inactive = disabled || loading;
+  const interactionLocked = useInteractionLocked();
+  const inactive = disabled || loading || interactionLocked;
   const visible = visibleButtonLabel(label, loading, loadingLabel);
   const hot = hovered && !inactive;
   const mini = size === 'mini';

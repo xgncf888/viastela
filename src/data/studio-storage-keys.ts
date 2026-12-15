@@ -52,6 +52,13 @@ export function isStudioOrphanKey(key: string): boolean {
   return key.startsWith(STUDIO_ORPHAN_PREFIX);
 }
 
+/**
+ * Set when a sign-out starts clearing this device and removed once it has finished. A start that finds it finishes
+ * the cleanup before anything renders (auth.ts finishInterruptedSignOut). Not account data and not in the cleared list:
+ * it is what says the list still has to go.
+ */
+export const SIGN_OUT_PENDING_KEY = 'viastela.signout-pending.v1';
+
 /** Every fixed Studio key (not the per-account outbox keys). */
 export const STUDIO_FIXED_KEYS: readonly string[] = [...Object.values(STUDIO_STORE_KEYS), STUDIO_OWNER_KEY];
 

@@ -33,9 +33,10 @@ import {
 import type { MasteryGoal, TimeBlockCategory, TimeBlockItem } from '@/core/time-block-tracker';
 
 import { accountWriteSignal, accountWritesClosed, anySignal, withAbortSignal } from './account-writes';
-import { getAuthenticatedRemoteSession, isLocalModeSelected, isLocalOnlySession } from './auth';
+import { getAuthenticatedRemoteSession, isLocalModeSelected, isLocalOnlySession, registerSignOutMemoryReset } from './auth';
 import { getSupabase } from './client';
 import type { Json } from './database.types';
+import { deviceWriteRefused, deviceWriteTicket, storageWriteRefused } from '@/core/device-leaving';
 import { liveRows } from './live-rows';
 import { localStore } from './local-store';
 import { buildDefaultKnowledgeState } from '@/core/knowledge-graph-corner';
@@ -117,6 +118,21 @@ let hydratedUserId: string | null = null;
  * push, a background sync) must not write the outbox back or apply remote rows afterwards.
  */
 let signOutEpoch = 0;
+
+/**
+ * Every sign-out (auth.ts clearDeviceForAccount), also one that used the key sweep because the sign-out hook had not
+ * seen the chunk arrive while this module was already in memory: forget this session's memory as clearStudioOnSignOut does, so a same-page sign-in waits for its own owner
+ * check (the gate is closed) and is not taken as already hydrated. The stored keys are the hook's to remove.
+ */
+function forgetStudioSessionMemory(): void {
+  signOutEpoch += 1;
+  hydratedUserId = null;
+  setConfirmedStudioOwner(null);
+  setStudioOwnerCheckFailed(null);
+  setStudioOwnerHeld(null);
+  holdStorageKeys(null);
+}
+registerSignOutMemoryReset(forgetStudioSessionMemory);
 
 export function isStudioCloudHydrated(): boolean {
   return hydratedUserId !== null;
@@ -220,9 +236,10 @@ export async function readStudioOutbox(userId: string): Promise<StudioOutboxOp[]
 
 /**
  * The one writer of an outbox key. It stores the unrecognized entries (as read, unchanged) as a block at the
- * front, then the ops; the key is removed only when that whole list is empty.
+ * front, then the ops; the key is removed only when that whole list is empty. Exported for the test that writes
+ * through it directly (the device-leaving refusal lives here, not only in its callers).
  */
-async function writeStoredStudioOutbox(
+export async function writeStoredStudioOutbox(
   userId: string,
   ops: readonly StudioOutboxOp[],
   unrecognized: readonly unknown[],
@@ -230,6 +247,9 @@ async function writeStoredStudioOutbox(
   if (!userId.trim()) return;
   const merged = mergeStudioOutboxItems(unrecognized, ops);
   const serialized = JSON.stringify(merged);
+  // The device is leaving (or left since this write began): the queue is the cleanup's to drop, never to write.
+  const ticket = deviceWriteTicket();
+  if (merged.length > 0 && storageWriteRefused(outboxKey(userId), ticket)) return;
   try {
     if (typeof localStorage !== 'undefined') {
       if (merged.length === 0) localStorage.removeItem(outboxKey(userId));
@@ -241,7 +261,7 @@ async function writeStoredStudioOutbox(
   try {
     const store = await localStore();
     if (merged.length === 0) await store.removeItem(outboxKey(userId));
-    else await store.setItem(outboxKey(userId), serialized);
+    else if (!storageWriteRefused(outboxKey(userId), ticket)) await store.setItem(outboxKey(userId), serialized);
   } catch {
     // Ignore async storage errors
   }
@@ -258,19 +278,23 @@ function readStoredOwner(): string | null {
   return null;
 }
 
-async function writeStoredOwner(userId: string | null): Promise<void> {
+/**
+ * Setting an owner is refused while the device is leaving, and on either path when a leave began after this call
+ * started (the local-store write runs after an await). Removing it (`null`) is the cleanup and always runs.
+ */
+async function writeStoredOwner(userId: string | null, ticket: number = deviceWriteTicket()): Promise<void> {
   try {
     if (typeof localStorage !== 'undefined') {
-      if (userId) localStorage.setItem(OWNER_KEY, userId);
-      else localStorage.removeItem(OWNER_KEY);
+      if (!userId) localStorage.removeItem(OWNER_KEY);
+      else if (!storageWriteRefused(OWNER_KEY, ticket)) localStorage.setItem(OWNER_KEY, userId);
     }
   } catch {
     // Ignore
   }
   try {
     const store = await localStore();
-    if (userId) await store.setItem(OWNER_KEY, userId);
-    else await store.removeItem(OWNER_KEY);
+    if (!userId) await store.removeItem(OWNER_KEY);
+    else if (!storageWriteRefused(OWNER_KEY, ticket)) await store.setItem(OWNER_KEY, userId);
   } catch {
     // Ignore
   }
@@ -432,6 +456,11 @@ export type StudioOwnerOutcome = 'same' | 'reset' | 'quarantined' | 'claimed' | 
  * again), and this throws so the caller pushes nothing.
  */
 async function settleStudioOwner(target: string): Promise<StudioOwnerOutcome> {
+  // A sign-out that begins while this check awaits storage makes it stale (device-leaving.ts): it must not write the
+  // leaving account back as the owner, hold keys or open the gate after the cleanup.
+  const ticket = deviceWriteTicket();
+  // Called after a sign-out began (whoever the caller is): stop before anything is read, quarantined or written.
+  if (deviceWriteRefused(ticket)) throw new StudioOwnerCheckStale();
   // An account signing in ends a local-mode hold; its own branch below decides what happens to the data.
   if (target !== STUDIO_LOCAL_OWNER) holdStorageKeys(null);
   const previousOwner = await readStoredOwnerAnywhere();
@@ -444,6 +473,7 @@ async function settleStudioOwner(target: string): Promise<StudioOwnerOutcome> {
     await emptyActiveStores();
     outcome = 'reset';
   } else if (previousOwner && target === STUDIO_LOCAL_OWNER) {
+    if (deviceWriteRefused(ticket)) throw new StudioOwnerCheckStale();
     // Local mode over an account's data: untouched, unclaimed, unwritable, not shown, until that account is back.
     holdStorageKeys(STUDIO_RESET_KEYS);
     setStudioOwnerHeld(target);
@@ -468,10 +498,19 @@ async function settleStudioOwner(target: string): Promise<StudioOwnerOutcome> {
       outcome = 'claimed';
     }
   }
-  if (previousOwner !== target) await writeStoredOwner(target);
+  if (deviceWriteRefused(ticket)) throw new StudioOwnerCheckStale();
+  if (previousOwner !== target) await writeStoredOwner(target, ticket);
   holdStorageKeys(null);
   setConfirmedStudioOwner(target);
   return outcome;
+}
+
+/** The owner check ran into a sign-out: nothing was written or confirmed; the caller stops (the device is leaving). */
+export class StudioOwnerCheckStale extends Error {
+  constructor() {
+    super('Signed out during the Studio owner check');
+    this.name = 'StudioOwnerCheckStale';
+  }
 }
 
 let ownerCheck: { target: string; run: Promise<StudioOwnerOutcome> } | null = null;
@@ -565,6 +604,7 @@ export function enqueueStudioMutation(op: StudioOutboxOp): void {
   if (!drv.isConfigured() || drv.isLocalMode()) return;
 
   const startedAtEpoch = signOutEpoch;
+  const ticket = deviceWriteTicket();
   outboxChain = outboxChain
     .then(async () => {
       const session = await drv.getSession();
@@ -574,7 +614,7 @@ export function enqueueStudioMutation(op: StudioOutboxOp): void {
       }
       // Late enqueue: the device is leaving, or the queue was dropped since this mutation was made.
       // Never written, so nothing of a discarded queue comes back as an orphan.
-      if (accountWritesClosed() || startedAtEpoch !== signOutEpoch) return;
+      if (accountWritesClosed() || startedAtEpoch !== signOutEpoch || deviceWriteRefused(ticket)) return;
       const existing = await readStoredStudioOutbox(session.userId);
       const nextQueue = coalesceStudioOutboxOp(existing.ops, op);
       await writeStoredStudioOutbox(session.userId, nextQueue, existing.unrecognized);
@@ -822,6 +862,7 @@ async function executeSingleOutboxOp(userId: string, op: StudioOutboxOp, signal:
 
 async function flushStudioOutboxInternal(userId: string, signal?: AbortSignal): Promise<StudioOutboxOp[]> {
   const epoch = signOutEpoch;
+  const ticket = deviceWriteTicket();
   // Only the recognized ops are pushed. The unrecognized entries are never sent and never counted as synced; they
   // go back into the key with whatever is left (writeStoredStudioOutbox), and the key is removed only when empty.
   const { ops: queue, unrecognized } = await readStoredStudioOutbox(userId);
@@ -845,7 +886,7 @@ async function flushStudioOutboxInternal(userId: string, signal?: AbortSignal): 
     }
   }
   // The person signed out (and chose to drop the queue) while this push was in flight.
-  if (epoch !== signOutEpoch) return remaining;
+  if (epoch !== signOutEpoch || deviceWriteRefused(ticket)) return remaining;
   await writeStoredStudioOutbox(userId, remaining, unrecognized);
   updateStatus({
     mode: remaining.length === 0 ? 'synced' : 'offline-queued',
@@ -887,6 +928,9 @@ export async function syncStudioWithCloud(): Promise<void> {
   if (syncInFlight) return syncInFlight;
 
   const epoch = signOutEpoch;
+  // A sign-out since this sync began (with or without the Studio chunk, so with or without an epoch bump) makes it stale.
+  const ticket = deviceWriteTicket();
+  const stale = () => epoch !== signOutEpoch || deviceWriteRefused(ticket);
   syncInFlight = (async () => {
     try {
       const session = await drv.getSession();
@@ -894,17 +938,21 @@ export async function syncStudioWithCloud(): Promise<void> {
         updateStatus({ mode: 'local', pendingCount: 0 });
         return;
       }
+      // Signed out while the session was being read: that session is gone. Never write its id back as the owner.
+      if (stale()) return;
 
       // The sign-in owner guard runs before anything is pushed or shown. If the quarantine copy fails, stop here:
       // the gate stays closed and nothing local is pushed.
       let ownerOutcome: Awaited<ReturnType<typeof confirmStudioOwner>>;
       try {
         ownerOutcome = await confirmStudioOwner(session.userId);
-      } catch {
+      } catch (error) {
+        if (error instanceof StudioOwnerCheckStale) return;
         updateStatus({ mode: 'offline-queued' });
         return;
       }
-      if (epoch !== signOutEpoch) return;
+      // Signed out during the owner check (epoch or device ticket): stop before anything is read, pushed or applied.
+      if (stale()) return;
 
       const pendingBefore = await readStudioOutbox(session.userId);
       updateStatus({ mode: 'syncing', pendingCount: pendingBefore.length });
@@ -927,7 +975,7 @@ export async function syncStudioWithCloud(): Promise<void> {
       ]);
 
       // Signed out while fetching: never apply this account's rows to the now signed-out device.
-      if (epoch !== signOutEpoch) return;
+      if (stale()) return;
 
       // Guard against mocked non-array responses in unrelated E2E tests
       if (

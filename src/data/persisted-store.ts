@@ -1,4 +1,4 @@
-import { isStorageKeyHeld } from '@/core/storage-hold';
+import { deviceWriteRefused, deviceWriteTicket, storageWriteRefused } from '@/core/device-leaving';
 
 import { localStore } from './local-store';
 
@@ -37,6 +37,18 @@ export function isPersistedDefaultRaw(key: string, raw: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Every store made here: they all hold account data, so a finished sign-out forgets their memory copies at once. */
+const createdStores = new Set<{ forget: () => void }>();
+
+/**
+ * Sign-out, after the stored keys are gone: every store drops its in-memory copy (the next read sees the empty
+ * default) and tells its listeners. The resets during the leave were not stored (device-leaving.ts), so this is
+ * what empties memory.
+ */
+export function forgetPersistedMemory(): void {
+  for (const store of [...createdStores]) store.forget();
 }
 
 export type PersistedStoreBus = {
@@ -119,8 +131,11 @@ export function createPersistedStore<T>(options: {
   }
 
   function write(next: T): T {
-    // Held (another account's data under local mode, core/storage-hold.ts): neither memory nor storage changes.
-    if (isStorageKeyHeld(key)) return read();
+    // One check for every write (core/device-leaving.ts storageWriteRefused): the device is leaving this account,
+    // or the key is held (another account's data under local mode, core/storage-hold.ts). Neither memory nor
+    // storage changes.
+    const ticket = deviceWriteTicket();
+    if (storageWriteRefused(key, ticket)) return read();
     const serialized = JSON.stringify(next);
     memoryMirror = next;
     lastRaw = serialized;
@@ -132,7 +147,7 @@ export function createPersistedStore<T>(options: {
       // Ignore synchronous quota errors
     }
     const mirrored: Promise<void> = localStore()
-      .then((store) => store.setItem(key, serialized))
+      .then((store) => (deviceWriteRefused(ticket) ? undefined : store.setItem(key, serialized)))
       .catch(() => {})
       .finally(() => {
         pendingMirrorWrites.delete(mirrored);
@@ -143,10 +158,12 @@ export function createPersistedStore<T>(options: {
   }
 
   async function hydrate(): Promise<T> {
+    const ticket = deviceWriteTicket();
     try {
       const store = await localStore();
       const raw = await store.getItem(key);
-      if (raw !== null) {
+      // Read before or during a leave: that copy belongs to the account that is leaving; never adopt it.
+      if (raw !== null && !deviceWriteRefused(ticket)) {
         const value = parseRaw(raw);
         memoryMirror = value;
         lastRaw = raw;
@@ -165,6 +182,14 @@ export function createPersistedStore<T>(options: {
     }
     return read();
   }
+
+  createdStores.add({
+    forget() {
+      memoryMirror = undefined;
+      lastRaw = null;
+      bus.emit();
+    },
+  });
 
   return {
     key,

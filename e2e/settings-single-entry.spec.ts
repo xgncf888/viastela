@@ -66,6 +66,10 @@ for (const width of [390, 1280]) {
 test('「我的 › 设置」: switching applies to the whole app at once and survives a reload', async ({ page }) => {
   await open(page, '/me', 1280);
   await expect(page.getByRole('button', { name: '暖纸', exact: true })).toHaveAttribute('aria-selected', 'true');
+  // Not signing out: the shared Chip lock must not catch these (Nina).
+  for (const name of ['暖纸', '暗金', '中文', 'English']) {
+    await expect(page.getByRole('button', { name, exact: true })).toBeEnabled();
+  }
   await page.getByRole('button', { name: '暗金', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   expect(await page.evaluate((key) => localStorage.getItem(key), THEME_KEY)).toBe('dark');

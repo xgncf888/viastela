@@ -15,7 +15,7 @@
 // The one key list (sign-out clears it); a constants-only file with no imports, so core stays pure.
 import { ACCOUNT_DATA_KEYS } from '@/data/studio-storage-keys';
 
-import { isStorageKeyHeld } from './storage-hold';
+import { deviceWriteTicket, storageWriteRefused } from './device-leaving';
 
 export type KnowledgeDomainId = 'ai-infra' | 'cs-systems' | 'wealth-quant' | 'product-arch';
 
@@ -2587,8 +2587,9 @@ export function resetKnowledgeGraphState(): void {
 }
 
 export function writeKnowledgeGraphState(state: KnowledgeGraphState): KnowledgeGraphState {
-  // Held (another account's data under local mode, core/storage-hold.ts): nothing changes.
-  if (isStorageKeyHeld(KNOWLEDGE_STORAGE_KEY)) return readKnowledgeGraphState();
+  // The one write check (core/device-leaving.ts): the device is leaving this account, or the key is held (another
+  // account's data under local mode, core/storage-hold.ts). Nothing changes.
+  if (storageWriteRefused(KNOWLEDGE_STORAGE_KEY, deviceWriteTicket())) return readKnowledgeGraphState();
   memoryKnowledgeState = state;
   try {
     if (typeof localStorage !== 'undefined') {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
-import { clearLocalModeData, countSignOutPending, leaveDeviceSession } from './auth';
+import { clearLocalModeData, countSignOutPending, leaveDeviceSession, SignOutCleanupError } from './auth';
+import { endDeviceLeaving } from '@/core/device-leaving';
 import { createMemoryLocalStore, setLocalStoreForTests, type LocalStore } from './local-store';
 import {
   ensureStudioSignOutHookRegistered,
@@ -59,6 +60,7 @@ describe('Studio sign-out hook (chunk not loaded)', () => {
     ensureStudioSignOutHookRegistered();
   });
   afterEach(() => {
+    endDeviceLeaving();
     jest.useRealTimers();
     setStudioSignOutLoaderForTests(null);
     setLocalStoreForTests(null);
@@ -199,7 +201,9 @@ describe('Studio sign-out hook (chunk not loaded)', () => {
     await seedStudioData();
     await Promise.resolve();
 
-    await leaveDeviceSession('user-alpha', async () => undefined);
+    // The stub clear removes nothing: the key sweep did not stand in for it, and sign-out does not claim success
+    // with the account's data still on the device (the cleanup is verified; device-leaving.ts).
+    await expect(leaveDeviceSession('user-alpha', async () => undefined)).rejects.toBeInstanceOf(SignOutCleanupError);
 
     expect(clear).toHaveBeenCalledWith('user-alpha');
     expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(OPS);
