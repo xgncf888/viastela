@@ -365,7 +365,7 @@ export function TodayScreen() {
           : null}
 
         <StudioSectionToggle
-          title={t('星途工作室 · 2.5D 舞台与专注工坊', 'Studio · 2.5D stage and focus')}
+          title={t('工作室', 'Studio')}
           badge={`${loggedCount}/3`}
           expanded={studioExpanded}
           onToggle={() => setStudioExpanded((prev) => !prev)}
