@@ -83,6 +83,8 @@ export function GrowingTextInput({ minLines, maxLines, fontSize, lineHeight, sty
       scrollEnabled={height >= maxHeight}
       style={[
         styles.input,
+        // Web: the browser's default focus ring is replaced by the accent border below. Callers may still override via `style`.
+        Platform.OS === 'web' ? webNoOutline : null,
         {
           borderColor: focused ? color.accent : color.line,
           backgroundColor: focused ? color.card : color.surface,
@@ -94,6 +96,9 @@ export function GrowingTextInput({ minLines, maxLines, fontSize, lineHeight, sty
     />
   );
 }
+
+// react-native-web accepts outlineStyle; RN's TextStyle type does not list it.
+const webNoOutline = { outlineStyle: 'none' } as unknown as TextStyle;
 
 const styles = StyleSheet.create({
   input: {
