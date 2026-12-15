@@ -62,7 +62,7 @@ export function NavIcon({
     );
   }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { default: Svg, Path } = require('react-native-svg') as typeof import('react-native-svg');
+  const { default: Svg, Path } = require('./native-svg') as typeof import('./native-svg');
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: size, height: size }}>
       <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
