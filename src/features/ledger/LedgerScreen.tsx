@@ -15,6 +15,9 @@ import { ScreenHeader } from '@/ui/layout';
 import { Screen } from '@/ui/Screen';
 import { useI18n } from '@/ui/use-i18n';
 import { CockpitHeaderBar } from '@/ui/WorkbenchConsole';
+import { STUDIO_PAGE_HEADERS } from '@/features/shell/studio-page-headers';
+
+const HEADER = STUDIO_PAGE_HEADERS.ledger;
 
 ensureStudioSyncRegistered();
 
@@ -51,7 +54,7 @@ export function LedgerScreen() {
       <Content width="wide" inset={inset}>
         <ScreenHeader
           kicker={t('记账', 'Bookkeeping')}
-          title={t('日常收支与预算账本', 'Daily Cashflow & Budget')}
+          title={t(HEADER.title.zh, HEADER.title.en)}
           trailing={
             layout !== 'compact' ? (
               <CockpitHeaderBar
@@ -66,10 +69,7 @@ export function LedgerScreen() {
             ) : undefined
           }
           subtitle={{
-            description: t(
-              '支持一句话智能记账、一键高频闪记、分类算式键盘与 14 日消费脉搏，自动同步至全量备份。',
-              '1-second natural language logging, 1-tap presets, category calculator pad, and 14-day spend pulse.',
-            ),
+            description: t(HEADER.description.zh, HEADER.description.en),
             timeZone,
             onRetry: () => {
               void syncStudioWithCloud();

@@ -82,10 +82,8 @@ export function ensureStudioSyncRegistered(): void {
     applyHabits: applyRemoteDailyHabits,
     resetHabits: resetDailyHabits,
     resetActiveTimer,
-    resetAccountData: () => {
-      resetTimePricingConfig();
-      resetKnowledgeGraphState();
-    },
+    resetTimePricing: resetTimePricingConfig,
+    resetKnowledgeGraph: resetKnowledgeGraphState,
   });
 }
 

@@ -37,8 +37,55 @@ export const STUDIO_OUTBOX_PREFIX = 'viastela.studio-outbox.v1.';
 /** Which account the Studio mirrors on this device belong to. */
 export const STUDIO_OWNER_KEY = 'viastela.studio-owner.v1';
 
+/**
+ * Quarantined Studio data: `<prefix><login ms>:<original key>`, a byte-identical copy of a store found with no owner
+ * at sign-in (studio-sync.ts confirmStudioOwner). Not shown, not pushed, not counted at sign-out, and not removed by
+ * sign-out: it is not the signed-out account's. Only clearLocalModeData (dev-only) deletes it.
+ */
+export const STUDIO_ORPHAN_PREFIX = 'viastela.studio-orphan.v1:';
+
+export function studioOrphanKey(stamp: number, originalKey: string): string {
+  return `${STUDIO_ORPHAN_PREFIX}${stamp}:${originalKey}`;
+}
+
+export function isStudioOrphanKey(key: string): boolean {
+  return key.startsWith(STUDIO_ORPHAN_PREFIX);
+}
+
 /** Every fixed Studio key (not the per-account outbox keys). */
 export const STUDIO_FIXED_KEYS: readonly string[] = [...Object.values(STUDIO_STORE_KEYS), STUDIO_OWNER_KEY];
+
+/** The stored owner of Studio data recorded in local mode (no account). Never a user id. */
+export const STUDIO_LOCAL_OWNER = 'local';
+
+/**
+ * THE list of stores the owner guard empties (studio-sync.ts loginResetters must reset exactly these: its type is a
+ * Record over this list) and therefore quarantines: every Studio store plus the two account tools the reset covers,
+ * time pricing and the knowledge graph. Wearable and market data are not in it (not reset at sign-in).
+ */
+export const STUDIO_RESET_KEYS = [
+  STUDIO_STORE_KEYS.bookkeeping,
+  STUDIO_STORE_KEYS.pledgeVault,
+  STUDIO_STORE_KEYS.timeCapsules,
+  STUDIO_STORE_KEYS.sanctuaryStage,
+  STUDIO_STORE_KEYS.milestones,
+  STUDIO_STORE_KEYS.okrs,
+  STUDIO_STORE_KEYS.habits,
+  STUDIO_STORE_KEYS.timeBlocks,
+  STUDIO_STORE_KEYS.masteryGoals,
+  STUDIO_STORE_KEYS.activeTimer,
+  ACCOUNT_DATA_KEYS.timePricing,
+  ACCOUNT_DATA_KEYS.knowledgeGraph,
+] as const;
+
+export type StudioResetKey = (typeof STUDIO_RESET_KEYS)[number];
+
+/** Compile-time: every Studio store is in the reset list. */
+const EVERY_STUDIO_STORE_IS_RESET: readonly StudioResetKey[] = Object.values(STUDIO_STORE_KEYS);
+void EVERY_STUDIO_STORE_IS_RESET;
+
+/** What a sign-in with no stored owner quarantines when any of it holds data: the same list the reset empties. */
+export const STUDIO_QUARANTINE_KEYS: readonly StudioResetKey[] = STUDIO_RESET_KEYS;
 
 /** Every fixed key sign-out removes. The outbox goes by account: see isStudioOutboxKeyToClear. */
 export const SIGN_OUT_CLEARED_KEYS: readonly string[] = [...STUDIO_FIXED_KEYS, ...Object.values(ACCOUNT_DATA_KEYS)];

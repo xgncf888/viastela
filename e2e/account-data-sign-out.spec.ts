@@ -103,6 +103,9 @@ async function seedSessionOnce(page: Page): Promise<void> {
 
 /** What A's tools left on this device: account data with the marker, a running timer, and preferences. */
 async function seedAccountData(page: Page, extra: Record<string, string> = {}): Promise<void> {
+  // This is A's own data: seed it once A's sign-in owner check has run (studio-sync.ts confirmStudioOwner), else the
+  // next load finds Studio data with no owner and quarantines it instead.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('viastela.studio-owner.v1'))).toBe(userId);
   await page.evaluate(
     ({ keys, marker, timerKey, timerMarker, preserved, extra }) => {
       for (const key of keys) localStorage.setItem(key, JSON.stringify({ note: marker }));

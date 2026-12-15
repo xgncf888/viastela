@@ -7,6 +7,9 @@ import { ScreenHeader, Stack } from '@/ui/layout';
 import { ListRow } from '@/ui/ListRow';
 import { Screen } from '@/ui/Screen';
 import { useI18n } from '@/ui/use-i18n';
+import { STUDIO_PAGE_HEADERS } from '@/features/shell/studio-page-headers';
+
+const HEADER = STUDIO_PAGE_HEADERS.studio;
 
 /** The Studio screens, each its own route. They are not bottom tabs; 「我的」 opens this page. */
 const STUDIO_ROUTES = [
@@ -22,7 +25,7 @@ export function StudioHome() {
   return (
     <Screen>
       <Content width="wide" inset={inset}>
-        <ScreenHeader title={t('工作室', 'Studio')} />
+        <ScreenHeader title={t(HEADER.title.zh, HEADER.title.en)} />
         <Stack gap="md">
           <Card>
             {STUDIO_ROUTES.map((item, index) => (

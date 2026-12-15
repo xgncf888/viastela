@@ -48,7 +48,7 @@ import { showToast } from '@/ui/toast';
 import { CockpitPillButton, TagChip } from '@/ui/WorkbenchPills';
 
 import { closeRecordSheet, getRecordSheetSnapshot, subscribeRecordSheet } from './record-sheet-store';
-import { lazyStudio } from '@/features/shell/lazy-studio';
+import { lazyStudio, useStudioOwnerGateOpen } from '@/features/shell/lazy-studio';
 
 const LazyRecordStudioTabs = lazyStudio((mod) => mod.RecordStudioTabs, { silent: true });
 
@@ -61,6 +61,14 @@ const TYPES = [
 ] as const;
 
 type TypeId = (typeof TYPES)[number]['id'];
+
+/**
+ * The Studio tabs (time block, ledger) show this device's Studio data, so they appear only once the owner check has
+ * confirmed it (lazy-studio.tsx). They are last in TYPES, so they are appended without moving the others, never
+ * change the current tab, and are never the opening tab before then.
+ */
+const STUDIO_TYPE_IDS: ReadonlySet<TypeId> = new Set<TypeId>(['block', 'ledger']);
+const NON_STUDIO_TYPES = TYPES.filter((item) => !STUDIO_TYPE_IDS.has(item.id));
 
 export function RecordSheet() {
   const sheet = useSyncExternalStore(subscribeRecordSheet, getRecordSheetSnapshot, getRecordSheetSnapshot);
@@ -82,7 +90,9 @@ function RecordForm({ prefillKg, initialType }: { prefillKg: number | null; init
     recentExercises,
   } = useTraining();
   const study = useStudy();
-  const [type, setType] = useState<TypeId>(initialType);
+  const studioOpen = useStudioOwnerGateOpen();
+  const [type, setType] = useState<TypeId>(() => (studioOpen || !STUDIO_TYPE_IDS.has(initialType) ? initialType : 'weight'));
+  const visibleTypes = studioOpen ? TYPES : NON_STUDIO_TYPES;
   const [value, setValue] = useState(prefillKg == null ? '' : formatKg(prefillKg));
   const [error, setError] = useState<string | null>(null);
   const [customExercise, setCustomExercise] = useState(false);
@@ -120,8 +130,8 @@ function RecordForm({ prefillKg, initialType }: { prefillKg: number | null; init
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.altKey && !event.metaKey && !event.ctrlKey) {
         const idx = Number.parseInt(event.key, 10) - 1;
-        if (idx >= 0 && idx < TYPES.length) {
-          const nextType = TYPES[idx];
+        if (idx >= 0 && idx < visibleTypes.length) {
+          const nextType = visibleTypes[idx];
           if (nextType) {
             event.preventDefault();
             setType(nextType.id);
@@ -131,7 +141,7 @@ function RecordForm({ prefillKg, initialType }: { prefillKg: number | null; init
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [visibleTypes]);
 
   const last = latestRecord(records);
   const hint = sheetAccountingHint(new Date(), currentTimeZone(), daySwitch);
@@ -283,7 +293,7 @@ function RecordForm({ prefillKg, initialType }: { prefillKg: number | null; init
       </Row>
       <Divider />
       <ChipGroup segmented>
-        {TYPES.map((item) => (
+        {visibleTypes.map((item) => (
           <Chip key={item.id} label={item.label} selected={type === item.id} onPress={() => setType(item.id)} />
         ))}
       </ChipGroup>

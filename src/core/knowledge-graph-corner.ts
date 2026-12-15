@@ -15,6 +15,8 @@
 // The one key list (sign-out clears it); a constants-only file with no imports, so core stays pure.
 import { ACCOUNT_DATA_KEYS } from '@/data/studio-storage-keys';
 
+import { isStorageKeyHeld } from './storage-hold';
+
 export type KnowledgeDomainId = 'ai-infra' | 'cs-systems' | 'wealth-quant' | 'product-arch';
 
 export type NodeMasteryStatus = 'locked' | 'learning' | 'mastered';
@@ -2585,6 +2587,8 @@ export function resetKnowledgeGraphState(): void {
 }
 
 export function writeKnowledgeGraphState(state: KnowledgeGraphState): KnowledgeGraphState {
+  // Held (another account's data under local mode, core/storage-hold.ts): nothing changes.
+  if (isStorageKeyHeld(KNOWLEDGE_STORAGE_KEY)) return readKnowledgeGraphState();
   memoryKnowledgeState = state;
   try {
     if (typeof localStorage !== 'undefined') {

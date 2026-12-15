@@ -25,6 +25,9 @@ import { useTheme } from '@/ui/ThemeProvider';
 import { showToast } from '@/ui/toast';
 import { useI18n } from '@/ui/use-i18n';
 import { CockpitHeaderBar, CockpitPillButton } from '@/ui/WorkbenchConsole';
+import { STUDIO_PAGE_HEADERS } from '@/features/shell/studio-page-headers';
+
+const HEADER = STUDIO_PAGE_HEADERS.study;
 
 export function StudyScreen() {
   const { daySwitch, timeZone } = useWeight();
@@ -90,7 +93,7 @@ export function StudyScreen() {
       <Content width="wide" inset={inset}>
         <ScreenHeader
           kicker={t('学习角 · 个人书房', 'Academy · Reading Sanctuary')}
-          title={t('《AI 从零到架构师 · 交互式插图读本》', 'The Illustrated Interactive Book of AI')}
+          title={t(HEADER.title.zh, HEADER.title.en)}
           trailing={
             <Row gap="xs" align="center" wrap>
               <CockpitPillButton
@@ -116,10 +119,7 @@ export function StudyScreen() {
             </Row>
           }
           subtitle={{
-            description: t(
-              '像翻开一本带有活动插图的精装书：一页开篇故事、一页可拨动的书中插图、一页划线旁批、一页掩卷手札。',
-              'Read like an illustrated hardcover book: Narrative intro, interactive figure, margin notes, and reflection.',
-            ),
+            description: t(HEADER.description.zh, HEADER.description.en),
             timeZone,
             onRetry: () => void study.reload(),
           }}

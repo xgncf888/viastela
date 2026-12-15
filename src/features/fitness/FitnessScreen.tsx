@@ -14,6 +14,9 @@ import { Row, ScreenHeader } from '@/ui/layout';
 import { Screen } from '@/ui/Screen';
 import { useI18n } from '@/ui/use-i18n';
 import { CockpitHeaderBar } from '@/ui/WorkbenchConsole';
+import { STUDIO_PAGE_HEADERS } from '@/features/shell/studio-page-headers';
+
+const HEADER = STUDIO_PAGE_HEADERS.fitness;
 
 export function FitnessScreen() {
   const weight = useWeight();
@@ -42,7 +45,7 @@ export function FitnessScreen() {
       <Content width="wide" inset={inset}>
         <ScreenHeader
           kicker={t('力量与体能训练舱 · 独立健身工作台', 'Strength & Conditioning Cockpit')}
-          title={t('💪 健身中心 · 分化训练、肌群热力与 1RM 负荷追踪', '💪 Fitness Studio · Splits, Volume & 1RM Tracker')}
+          title={t(HEADER.title.zh, HEADER.title.en)}
           trailing={
             layout !== 'compact' ? (
               <Row gap="xs" align="center" wrap>
@@ -54,10 +57,7 @@ export function FitnessScreen() {
             ) : null
           }
           subtitle={{
-            description: t(
-              '涵盖推/拉/腿/心肺四大分化训练模板、Epley 1RM 极限力量估算、全身肌群激活度追踪与组间休息倒计时。',
-              'Push/Pull/Legs/Cardio workout splits, Epley 1RM estimation, muscle activation heatmap, and rest timer.',
-            ),
+            description: t(HEADER.description.zh, HEADER.description.en),
             timeZone: weight.timeZone,
             onRetry: () => void training.reload(),
           }}

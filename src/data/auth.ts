@@ -19,7 +19,7 @@ import { currentOrigin, oauthRedirectTo, type OAuthProvider } from './oauth';
 import { clearQuoteCache } from './quoteCache';
 import { clearAllRecordOutboxes, clearRecordOutbox } from './record-outbox';
 import { clearServiceWorkerRuntimeCache } from './runtime-cache';
-import { isAnyStudioOutboxKey, SIGN_OUT_CLEARED_KEYS } from './studio-storage-keys';
+import { isAnyStudioOutboxKey, isStudioOrphanKey, SIGN_OUT_CLEARED_KEYS } from './studio-storage-keys';
 
 export type AuthSession = {
   userId: string;
@@ -506,7 +506,10 @@ export async function clearLocalModeData(): Promise<void> {
   await clearAllRecordOutboxes();
   try {
     const store = await localStore();
-    for (const key of await store.getAllKeys()) if (isAnyStudioOutboxKey(key)) await store.removeItem(key);
+    // Also the quarantined Studio copies (studio-sync.ts confirmStudioOwner): sign-out never removes them, this wipe does.
+    for (const key of await store.getAllKeys()) {
+      if (isAnyStudioOutboxKey(key) || isStudioOrphanKey(key)) await store.removeItem(key);
+    }
   } catch {
     // Ignore storage errors
   }
@@ -519,7 +522,7 @@ export async function clearLocalModeData(): Promise<void> {
       for (const key of SIGN_OUT_CLEARED_KEYS) localStorage.removeItem(key);
       for (let idx = localStorage.length - 1; idx >= 0; idx -= 1) {
         const key = localStorage.key(idx);
-        if (key && isAnyStudioOutboxKey(key)) localStorage.removeItem(key);
+        if (key && (isAnyStudioOutboxKey(key) || isStudioOrphanKey(key))) localStorage.removeItem(key);
       }
       const keys = new Set([
         supabaseAuthStorageKey(configuredSupabaseUrl()),

@@ -41,7 +41,7 @@ import { useI18n } from '@/ui/use-i18n';
 import { lazyStudio } from '@/features/shell/lazy-studio';
 
 const LazyStudioShellOverlays = lazyStudio((mod) => mod.StudioShellOverlays, { silent: true });
-const LazyStudioSyncBridge = lazyStudio((mod) => mod.StudioSyncBridge, { silent: true });
+const LazyStudioSyncBridge = lazyStudio((mod) => mod.StudioSyncBridge, { silent: true, ownerGate: false });
 
 const TABS: readonly {
   id: 'today' | 'assets' | 'trend' | 'timeline' | 'me' | 'ledger' | 'study' | 'browser' | 'fitness';

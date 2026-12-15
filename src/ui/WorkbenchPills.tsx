@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { tr } from '@/core/i18n';
@@ -194,11 +194,40 @@ export function StudioSectionToggle({
   );
 }
 
+/** A Studio wait (chunk download or owner check) shows its loading card only if it lasts longer than this. */
+export const STUDIO_LOADING_DELAY_MS = 300;
+
+/** The Studio loading card. Nothing for the first STUDIO_LOADING_DELAY_MS, so a quick load never flashes it. */
 export function StudioLoadingFallback() {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), STUDIO_LOADING_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!shown) return null;
   return (
     <Card>
       <Text variant="muted">{tr('正在加载工作室模块…', 'Loading Studio…')}</Text>
     </Card>
+  );
+}
+
+/**
+ * A blank stand-in with a CockpitPillButton's box for `sample` (invisible, hidden from assistive tech), so a header
+ * that waits for Studio keeps its loaded height and title wrap. No skeleton, nothing drawn.
+ */
+export function CockpitPillPlaceholder({ sample }: { sample: string }) {
+  return (
+    <View
+      style={[styles.pillBtn, styles.pillPlaceholder]}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      aria-hidden
+    >
+      <Text variant="caption" style={[styles.pillBtnText, { fontWeight: theme.fontWeight.medium }]}>
+        {sample}
+      </Text>
+    </View>
   );
 }
 
@@ -228,6 +257,10 @@ const styles = StyleSheet.create({
   pillBtnText: {
     fontSize: 12,
     lineHeight: 16,
+  },
+  pillPlaceholder: {
+    borderColor: 'transparent',
+    opacity: 0,
   },
   sectionToggle: {
     minHeight: 40,

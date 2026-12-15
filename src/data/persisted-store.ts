@@ -1,3 +1,5 @@
+import { isStorageKeyHeld } from '@/core/storage-hold';
+
 import { localStore } from './local-store';
 
 export type PersistedStoreListener = () => void;
@@ -20,6 +22,20 @@ export async function settlePersistedMirrorWrites(maxMs = 2_000): Promise<void> 
     await Promise.race([Promise.allSettled([...pendingMirrorWrites]).then(() => undefined), timeout]);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** Each persisted store's default, by key, so the sign-in owner guard can tell a store with data from a reset one. */
+const defaultsByKey = new Map<string, () => unknown>();
+
+/** True when `raw` is exactly what this key's store writes on reset (its default, serialized). Unknown keys: false. */
+export function isPersistedDefaultRaw(key: string, raw: string): boolean {
+  const getDefault = defaultsByKey.get(key);
+  if (!getDefault) return false;
+  try {
+    return raw === JSON.stringify(getDefault());
+  } catch {
+    return false;
   }
 }
 
@@ -69,6 +85,7 @@ export function createPersistedStore<T>(options: {
   const bus = options.bus ?? createPersistedStoreBus();
   let memoryMirror: T | undefined;
   let lastRaw: string | null = null;
+  defaultsByKey.set(key, getDefault);
 
   function parseRaw(raw: string | null): T {
     if (!raw) return getDefault();
@@ -102,6 +119,8 @@ export function createPersistedStore<T>(options: {
   }
 
   function write(next: T): T {
+    // Held (another account's data under local mode, core/storage-hold.ts): neither memory nor storage changes.
+    if (isStorageKeyHeld(key)) return read();
     const serialized = JSON.stringify(next);
     memoryMirror = next;
     lastRaw = serialized;

@@ -11,6 +11,9 @@ import { ResearchBrowserHub } from '@/ui/ResearchBrowserHub';
 import { Screen } from '@/ui/Screen';
 import { useI18n } from '@/ui/use-i18n';
 import { CockpitHeaderBar } from '@/ui/WorkbenchConsole';
+import { STUDIO_PAGE_HEADERS } from '@/features/shell/studio-page-headers';
+
+const HEADER = STUDIO_PAGE_HEADERS.browser;
 
 export function BrowserScreen() {
   const { daySwitch, timeZone } = useWeight();
@@ -26,7 +29,7 @@ export function BrowserScreen() {
       <Content width="wide" inset={inset}>
         <ScreenHeader
           kicker={t('全网探索浏览器 · 多源直搜工作台', 'Multi-Engine Research Browser')}
-          title={t('🌐 独立探索浏览器 · ArXiv / GitHub / Google / 百科聚合直搜', '🌐 Research Browser · ArXiv, GitHub, Google & Wiki')}
+          title={t(HEADER.title.zh, HEADER.title.en)}
           trailing={
             layout !== 'compact' ? (
               <Row gap="xs" align="center" wrap>
@@ -38,10 +41,7 @@ export function BrowserScreen() {
             ) : null
           }
           subtitle={{
-            description: t(
-              '支持 ArXiv 论文、GitHub 开源仓库、Google / Bing 网页、维基百科、HackerNews 与本地知识库一键聚合直搜；支持「纸书净读模式」与「网页原貌窗口」自由切换。',
-              'Direct search across ArXiv, GitHub, Google/Bing, Wikipedia, HackerNews, and local knowledge base with Reader Mode & Web View.',
-            ),
+            description: t(HEADER.description.zh, HEADER.description.en),
             timeZone,
             onRetry: () => void study.reload(),
           }}

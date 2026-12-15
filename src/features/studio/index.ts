@@ -20,4 +20,5 @@ export { default as MeStudioPanel, exportPersonalBackupPayload } from '@/feature
 export { default as RecordStudioTabs } from '@/features/record/RecordStudioTabs';
 export { default as StudioShellOverlays } from '@/features/shell/StudioShellOverlays';
 export { default as StudioSyncBridge } from '@/features/shell/StudioSyncBridge';
+export { default as StudioOwnerCheck } from '@/features/shell/StudioOwnerCheck';
 export { studioSignOut } from '@/data/studio-sync-registry';

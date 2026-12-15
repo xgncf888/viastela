@@ -27,7 +27,7 @@ import { showToast } from '@/ui/toast';
 import { StudioLoadingFallback, StudioSectionToggle } from '@/ui/WorkbenchPills';
 import { lazyStudio } from '@/features/shell/lazy-studio';
 
-const LazyMeStudioPanel = lazyStudio((mod) => mod.MeStudioPanel, { silent: true });
+const LazyMeStudioPanel = lazyStudio((mod) => mod.MeStudioPanel, { silent: true, holdPlace: true });
 
 function installHint(): string | null {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return null;

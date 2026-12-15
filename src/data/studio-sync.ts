@@ -38,9 +38,32 @@ import { getSupabase } from './client';
 import type { Json } from './database.types';
 import { liveRows } from './live-rows';
 import { localStore } from './local-store';
-import { createPersistedStoreBus, settlePersistedMirrorWrites, type PersistedStoreListener } from './persisted-store';
+import { buildDefaultKnowledgeState } from '@/core/knowledge-graph-corner';
+
+import {
+  createPersistedStoreBus,
+  isPersistedDefaultRaw,
+  settlePersistedMirrorWrites,
+  type PersistedStoreListener,
+} from './persisted-store';
+import { holdStorageKeys } from '@/core/storage-hold';
+
+import { setConfirmedStudioOwner, setStudioOwnerCheckFailed, setStudioOwnerHeld } from './studio-owner-gate';
 import { classifyStudioOutboxItems, setStudioPendingUnknown } from './studio-pending-unknown';
-import { SIGN_OUT_CLEARED_KEYS, STUDIO_OUTBOX_PREFIX, STUDIO_OWNER_KEY } from './studio-storage-keys';
+import {
+  ACCOUNT_DATA_KEYS,
+  isStudioOrphanKey,
+  SIGN_OUT_CLEARED_KEYS,
+  STUDIO_ORPHAN_PREFIX,
+  STUDIO_OUTBOX_PREFIX,
+  STUDIO_OWNER_KEY,
+  STUDIO_LOCAL_OWNER,
+  STUDIO_QUARANTINE_KEYS,
+  STUDIO_RESET_KEYS,
+  STUDIO_STORE_KEYS,
+  studioOrphanKey,
+  type StudioResetKey,
+} from './studio-storage-keys';
 
 export type StudioSyncStatus = {
   mode: 'local' | 'synced' | 'syncing' | 'offline-queued';
@@ -136,8 +159,9 @@ type StudioStateAccessors = {
   resetHabits: () => void;
   /** The running timer is local only (not synced) but belongs to the account. */
   resetActiveTimer: () => void;
-  /** In-memory copies of the other per-account tools (time pricing, knowledge graph). */
-  resetAccountData: () => void;
+  /** The other per-account tools the owner guard resets (in memory; their stored copies go by key). */
+  resetTimePricing: () => void;
+  resetKnowledgeGraph: () => void;
 };
 
 let registeredAccessors: StudioStateAccessors | null = null;
@@ -252,21 +276,254 @@ async function writeStoredOwner(userId: string | null): Promise<void> {
   }
 }
 
+/** The stored owner: localStorage on web, else the local store (native keeps it there only). */
+async function readStoredOwnerAnywhere(): Promise<string | null> {
+  const synced = readStoredOwner();
+  if (synced !== null) return synced;
+  try {
+    return await (await localStore()).getItem(OWNER_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** A stored copy as it is: localStorage first (web), else the local store. */
+async function readRaw(key: string): Promise<string | null> {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(key);
+      if (raw !== null) return raw;
+    }
+  } catch {
+    // Fall through to the local store
+  }
+  try {
+    return await (await localStore()).getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+/** Data, not a reset default: anything stored that is not exactly what the store writes on reset. */
+function holdsData(key: string, raw: string | null): raw is string {
+  if (raw === null) return false;
+  if (isPersistedDefaultRaw(key, raw)) return false;
+  if (key === ACCOUNT_DATA_KEYS.knowledgeGraph) return raw !== JSON.stringify(buildDefaultKnowledgeState());
+  return true;
+}
+
+async function allStoredKeys(): Promise<Set<string>> {
+  const keys = new Set<string>();
+  try {
+    if (typeof localStorage !== 'undefined') {
+      for (let idx = 0; idx < localStorage.length; idx += 1) {
+        const key = localStorage.key(idx);
+        if (key) keys.add(key);
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  try {
+    for (const key of await (await localStore()).getAllKeys()) keys.add(key);
+  } catch {
+    // Ignore
+  }
+  return keys;
+}
+
+let lastOrphanStamp = 0;
+
+/** A login stamp no earlier quarantine used, even two in the same millisecond. */
+async function freshOrphanStamp(): Promise<number> {
+  const taken = new Set<number>();
+  for (const key of await allStoredKeys()) {
+    if (!isStudioOrphanKey(key)) continue;
+    const stamp = Number(key.slice(STUDIO_ORPHAN_PREFIX.length).split(':')[0]);
+    if (Number.isFinite(stamp)) taken.add(stamp);
+  }
+  let stamp = Math.max(Date.now(), lastOrphanStamp + 1);
+  while (taken.has(stamp)) stamp += 1;
+  lastOrphanStamp = stamp;
+  return stamp;
+}
+
+async function writeBoth(key: string, value: string): Promise<void> {
+  if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+  await (await localStore()).setItem(key, value);
+}
+
+async function removeBoth(keys: readonly string[]): Promise<void> {
+  try {
+    if (typeof localStorage !== 'undefined') for (const key of keys) localStorage.removeItem(key);
+  } catch {
+    // Ignore
+  }
+  try {
+    const store = await localStore();
+    await Promise.all(keys.map((key) => store.removeItem(key)));
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Copies each store that holds data, byte for byte, to its own orphan key and reads every copy back. Throws (and the
+ * caller leaves the stores alone) if any copy is missing or differs. Returns the orphan keys written.
+ */
+async function quarantineStores(held: readonly (readonly [string, string])[]): Promise<string[]> {
+  const stamp = await freshOrphanStamp();
+  const written: string[] = [];
+  for (const [key, raw] of held) {
+    const orphan = studioOrphanKey(stamp, key);
+    await writeBoth(orphan, raw);
+    written.push(orphan);
+    if ((await readRaw(orphan)) !== raw) throw new Error('Studio quarantine copy did not read back');
+  }
+  return written;
+}
+
+/** How long the quarantine copy may take before the check gives up (and Studio shows its error state). */
+export const STUDIO_QUARANTINE_TIMEOUT_MS = 8_000;
+let quarantineTimeoutMs = STUDIO_QUARANTINE_TIMEOUT_MS;
+
+/** Tests only: a shorter quarantine timeout (null restores the default). */
+export function setStudioQuarantineTimeoutForTests(ms: number | null): void {
+  quarantineTimeoutMs = ms ?? STUDIO_QUARANTINE_TIMEOUT_MS;
+}
+
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('Studio quarantine copy timed out')), ms);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** Every store the guard covers back to empty: memory resets, then the stored copies removed. */
+async function emptyActiveStores(): Promise<void> {
+  hydratedUserId = null;
+  resetAllLocalStudioStores();
+  // The resets wrote defaults; the stored copies go too (the knowledge graph has no reset write of its own).
+  await settlePersistedMirrorWrites();
+  await removeBoth(STUDIO_RESET_KEYS);
+}
+
+export type StudioOwnerOutcome = 'same' | 'reset' | 'quarantined' | 'claimed' | 'local' | 'held';
+
+/**
+ * The owner guard for `target` (a user id, or STUDIO_LOCAL_OWNER in local mode). Before anything from local Studio
+ * storage is shown or pushed:
+ * - stored owner is `target`: nothing to do (`same`);
+ * - stored owner is STUDIO_LOCAL_OWNER and an account signs in: the local-mode records are that person's; kept, and
+ *   uploaded when the cloud is empty (`local`);
+ * - an account signs in and the stored owner is another account: every covered store is emptied, nothing shown or
+ *   uploaded (`reset`);
+ * - local mode starts and the stored owner is an account (its session has most likely just expired; that account
+ *   needs its data at its next sign-in): stores and owner stay exactly as they are, owner = local is not written, the
+ *   gate is not confirmed. Studio stays closed (held), nothing is shown or pushed, and no write reaches those stores
+ *   (core/storage-hold.ts). When that account signs in, the owner matches (`same`) (`held`);
+ * - no stored owner but a store holds data (e.g. an interrupted sign-out): nobody may claim it, so it is neither
+ *   shown, uploaded nor deleted. Each such store is copied byte for byte to an orphan key, the copy verified, then
+ *   the stores are emptied (`quarantined`); with no data, `claimed`. Only then is owner = `target` written, so
+ *   local records a later sign-in uploads (the `local` case) are only ever this device's local-mode records.
+ * Except when held, the owner then becomes `target` and the gate opens. If the copy fails or times out, the stores and the owner key
+ * stay as they are, the gate stays closed and records the failure (Studio shows its error state; 「重试」 runs this
+ * again), and this throws so the caller pushes nothing.
+ */
+async function settleStudioOwner(target: string): Promise<StudioOwnerOutcome> {
+  // An account signing in ends a local-mode hold; its own branch below decides what happens to the data.
+  if (target !== STUDIO_LOCAL_OWNER) holdStorageKeys(null);
+  const previousOwner = await readStoredOwnerAnywhere();
+  let outcome: StudioOwnerOutcome;
+  if (previousOwner === target) {
+    outcome = 'same';
+  } else if (previousOwner === STUDIO_LOCAL_OWNER) {
+    outcome = 'local';
+  } else if (previousOwner && target !== STUDIO_LOCAL_OWNER) {
+    await emptyActiveStores();
+    outcome = 'reset';
+  } else if (previousOwner && target === STUDIO_LOCAL_OWNER) {
+    // Local mode over an account's data: untouched, unclaimed, unwritable, not shown, until that account is back.
+    holdStorageKeys(STUDIO_RESET_KEYS);
+    setStudioOwnerHeld(target);
+    return 'held';
+  } else {
+    // No owner: whatever holds data is set aside byte for byte before `target` can claim the device.
+    const held: [string, string][] = [];
+    for (const key of STUDIO_QUARANTINE_KEYS) {
+      const raw = await readRaw(key);
+      if (holdsData(key, raw)) held.push([key, raw]);
+    }
+    if (held.length > 0) {
+      try {
+        await withTimeout(quarantineStores(held), quarantineTimeoutMs);
+      } catch (error) {
+        setStudioOwnerCheckFailed(target);
+        throw error;
+      }
+      await emptyActiveStores();
+      outcome = 'quarantined';
+    } else {
+      outcome = 'claimed';
+    }
+  }
+  if (previousOwner !== target) await writeStoredOwner(target);
+  holdStorageKeys(null);
+  setConfirmedStudioOwner(target);
+  return outcome;
+}
+
+let ownerCheck: { target: string; run: Promise<StudioOwnerOutcome> } | null = null;
+
+/** One check per target at a time: the sync bridge and a waiting page may both ask. */
+function runOwnerCheck(target: string): Promise<StudioOwnerOutcome> {
+  if (ownerCheck && ownerCheck.target === target) return ownerCheck.run;
+  const run = settleStudioOwner(target).finally(() => {
+    if (ownerCheck?.run === run) ownerCheck = null;
+  });
+  ownerCheck = { target, run };
+  return run;
+}
+
+/** The sign-in owner guard for `userId` (see settleStudioOwner). */
+export function confirmStudioOwner(userId: string): Promise<StudioOwnerOutcome> {
+  return runOwnerCheck(userId);
+}
+
+/** The local-mode owner guard: an account's data is reset, ownerless data quarantined, then owner = local. */
+export function confirmLocalStudioOwner(): Promise<StudioOwnerOutcome> {
+  return runOwnerCheck(STUDIO_LOCAL_OWNER);
+}
+
+/** The keys the owner guard's reset covers, from its own resetter table (tests compare it to the quarantine list). */
+export function studioResetterKeys(): string[] {
+  return registeredAccessors ? Object.keys(loginResetters(registeredAccessors)) : [];
+}
+
+function loginResetters(a: StudioStateAccessors): Record<StudioResetKey, () => void> {
+  return {
+    [STUDIO_STORE_KEYS.bookkeeping]: a.resetBookkeeping,
+    [STUDIO_STORE_KEYS.pledgeVault]: a.resetPledgeVault,
+    [STUDIO_STORE_KEYS.timeCapsules]: a.resetTimeCapsules,
+    [STUDIO_STORE_KEYS.sanctuaryStage]: a.resetSanctuaryStage,
+    [STUDIO_STORE_KEYS.milestones]: a.resetMilestones,
+    [STUDIO_STORE_KEYS.okrs]: a.resetOkrs,
+    [STUDIO_STORE_KEYS.habits]: a.resetHabits,
+    [STUDIO_STORE_KEYS.timeBlocks]: a.resetTimeBlocks,
+    [STUDIO_STORE_KEYS.masteryGoals]: a.resetMasteryGoals,
+    [STUDIO_STORE_KEYS.activeTimer]: a.resetActiveTimer,
+    [ACCOUNT_DATA_KEYS.timePricing]: a.resetTimePricing,
+    [ACCOUNT_DATA_KEYS.knowledgeGraph]: a.resetKnowledgeGraph,
+  };
+}
+
 function resetAllLocalStudioStores(): void {
   if (!registeredAccessors) return;
   applyingRemotePatch = true;
   try {
-    registeredAccessors.resetBookkeeping();
-    registeredAccessors.resetPledgeVault();
-    registeredAccessors.resetSanctuaryStage();
-    registeredAccessors.resetTimeCapsules();
-    registeredAccessors.resetTimeBlocks();
-    registeredAccessors.resetMasteryGoals();
-    registeredAccessors.resetMilestones();
-    registeredAccessors.resetOkrs();
-    registeredAccessors.resetHabits();
-    registeredAccessors.resetActiveTimer();
-    registeredAccessors.resetAccountData();
+    const resetters = loginResetters(registeredAccessors);
+    for (const key of STUDIO_RESET_KEYS) resetters[key]();
   } finally {
     applyingRemotePatch = false;
   }
@@ -613,7 +870,17 @@ export async function flushStudioOutbox(userId: string, signal?: AbortSignal): P
  */
 export async function syncStudioWithCloud(): Promise<void> {
   const drv = activeDriver();
-  if (!registeredAccessors || !drv.isConfigured() || drv.isLocalMode()) {
+  if (registeredAccessors && drv.isLocalMode()) {
+    // Local mode pushes nothing, but its owner check still runs: owner = local, and an account's data is not shown.
+    try {
+      await confirmLocalStudioOwner();
+    } catch {
+      // The gate records the failure; Studio shows its error state.
+    }
+    updateStatus({ mode: 'local', pendingCount: 0 });
+    return;
+  }
+  if (!registeredAccessors || !drv.isConfigured()) {
     updateStatus({ mode: 'local', pendingCount: 0 });
     return;
   }
@@ -628,12 +895,16 @@ export async function syncStudioWithCloud(): Promise<void> {
         return;
       }
 
-      const previousOwner = readStoredOwner();
-      if (previousOwner && previousOwner !== session.userId) {
-        hydratedUserId = null;
-        resetAllLocalStudioStores();
+      // The sign-in owner guard runs before anything is pushed or shown. If the quarantine copy fails, stop here:
+      // the gate stays closed and nothing local is pushed.
+      let ownerOutcome: Awaited<ReturnType<typeof confirmStudioOwner>>;
+      try {
+        ownerOutcome = await confirmStudioOwner(session.userId);
+      } catch {
+        updateStatus({ mode: 'offline-queued' });
+        return;
       }
-      await writeStoredOwner(session.userId);
+      if (epoch !== signOutEpoch) return;
 
       const pendingBefore = await readStudioOutbox(session.userId);
       updateStatus({ mode: 'syncing', pendingCount: pendingBefore.length });
@@ -766,7 +1037,7 @@ export async function syncStudioWithCloud(): Promise<void> {
 
       if (
         cloudEmpty &&
-        (!previousOwner || previousOwner === session.userId) &&
+        ownerOutcome !== 'reset' &&
         (localBk.transactions.length > 0 || localBlocks.length > 0 || localVault.ledger.length > 0)
       ) {
         const seedOps: StudioOutboxOp[] = [
@@ -970,6 +1241,10 @@ export async function syncStudioWithCloud(): Promise<void> {
 export async function clearStudioOnSignOut(userId?: string | null): Promise<void> {
   signOutEpoch += 1;
   hydratedUserId = null;
+  setConfirmedStudioOwner(null);
+  setStudioOwnerCheckFailed(null);
+  setStudioOwnerHeld(null);
+  holdStorageKeys(null);
   resetAllLocalStudioStores();
   await writeStoredOwner(null);
   updateStatus({ mode: 'local', pendingCount: 0, lastSyncedAt: null });
