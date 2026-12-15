@@ -50,7 +50,8 @@ const LoginDevExtras = __DEV__
   : null;
 
 // Only visits that need them download these (expired session, a return path, somewhere to go back to).
-const LoginReturnUi = lazy(() => import('@/features/auth/LoginReturnUi'));
+// If the chunk cannot load (offline, a stale tab after a deploy) they just do not show: the form must still work.
+const LoginReturnUi = lazy(() => import('@/features/auth/LoginReturnUi').catch(() => ({ default: () => null })));
 
 const savedEmailKey = 'login-email';
 const notConfiguredMessage = '尚未配置 Supabase';

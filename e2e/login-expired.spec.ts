@@ -239,3 +239,73 @@ test.describe('web OAuth round trip (full-page redirect away and back)', () => {
     expect(await page.evaluate(() => sessionStorage.getItem('login-return'))).toBeNull();
   });
 });
+
+test.describe('the LoginReturnUi chunk fails to load', () => {
+  // A service worker would serve the chunk and skip page.route, so the block would not bite.
+  test.use({ serviceWorkers: 'block' });
+
+  const entries = [
+    ['reason=expired', '/login?reason=expired'],
+    ['?next=', '/login?reason=expired&next=%2Ftimeline'],
+  ] as const;
+
+  async function blockChunk(page: Page, errors: string[]): Promise<{ aborted: () => number }> {
+    let aborted = 0;
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.route('**/LoginReturnUi-*.js', async (route) => {
+      aborted += 1;
+      await route.abort();
+    });
+    return { aborted: () => aborted };
+  }
+
+  /** The form works and the email code signs in, landing on Today (the return path lived in the blocked chunk). */
+  async function expectFormWorksAndSignsInToToday(page: Page, errors: string[]): Promise<void> {
+    await expect(page.getByRole('textbox', { name: '邮箱' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '使用 Google 登录' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '使用 GitHub 登录' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '发送验证码' })).toBeVisible();
+    await expect(page.getByText(EXPIRED_ZH)).toHaveCount(0);
+    await expect(page.getByRole('button', BACK)).toHaveCount(0);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await signInWithCode(page);
+    await waitForTodayLoaded(page);
+    expect(new URL(page.url()).pathname).toBe('/');
+    expect(await page.evaluate(() => sessionStorage.getItem('login-return'))).toBeNull();
+    // Only the expected chunk load failure may be logged.
+    expect(errors.filter((message) => !/LoginReturnUi/.test(message))).toEqual([]);
+  }
+
+  for (const [name, url] of entries) {
+    test('the form still works and signs in to Today when the chunk is blocked (' + name + ')', async ({ page }) => {
+      const errors: string[] = [];
+      await signedOutApi(page);
+      const chunk = await blockChunk(page, errors);
+      await page.goto(url);
+      await expectFormWorksAndSignsInToToday(page, errors);
+      expect(chunk.aborted()).toBeGreaterThan(0);
+    });
+  }
+
+  test('the form still works and signs in to Today when the chunk is blocked (from the privacy policy)', async ({ page }) => {
+    const errors: string[] = [];
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signedOutApi(page);
+    const chunk = await blockChunk(page, errors);
+    await openLoginFromPrivacy(page);
+    await expectFormWorksAndSignsInToToday(page, errors);
+    expect(chunk.aborted()).toBeGreaterThan(0);
+  });
+
+  test('390 wide, reason=expired with the chunk blocked: the whole form is on screen', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signedOutApi(page);
+    await blockChunk(page, []);
+    await page.goto('/login?reason=expired');
+    for (const name of ['使用 Google 登录', '使用 GitHub 登录', '发送验证码']) {
+      await expect(page.getByRole('button', { name })).toBeVisible();
+    }
+    await expect(page.getByRole('textbox', { name: '邮箱' })).toBeVisible();
+    if (process.env.LOGIN_CHUNKFAIL_SHOT) await page.screenshot({ path: process.env.LOGIN_CHUNKFAIL_SHOT });
+  });
+});

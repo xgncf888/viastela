@@ -2,7 +2,7 @@
  * The parts of /login that only some visits need: the expired-session notice, the 「返回」 button and the
  * `?next=` return path. Loaded on demand (one chunk), so a plain first visit to /login does not download them.
  */
-import { useEffect } from 'react';
+import { useEffect, type ReactElement } from 'react';
 import { router } from 'expo-router';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { StyleSheet, View } from 'react-native';
@@ -55,7 +55,7 @@ export function LoginNextParam({ next }: { next: string }) {
 }
 
 /** One lazy door for /login: the notice (top), or the 「返回」 button and the return path (after the form). */
-export default function LoginReturnUi({ notice, back, next }: { notice?: boolean; back?: boolean; next?: string }) {
+export default function LoginReturnUi({ notice, back, next }: { notice?: boolean; back?: boolean; next?: string }): ReactElement | null {
   if (notice) return <LoginExpiredNotice />;
   return (
     <>
