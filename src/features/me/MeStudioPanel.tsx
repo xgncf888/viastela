@@ -410,8 +410,8 @@ export default function MeStudioPanel({
             <Field
               label={t('工作台全局快捷键', 'Global Shortcuts')}
               value={t(
-                '⌘K 快记面板 · ⌘P 指令面板 · ⌘T 切换黑金/暖色 · ⌥L 切换中/英 · ⌘1–⌘9 切换栏目',
-                '⌘K Quick Log · ⌘P Command Palette · ⌘T Theme · ⌥L Language · ⌘1–⌘9 Tabs',
+                '⌘K 快记面板 · ⌘P 指令面板 · ⌘T 切换暖纸/暗金 · ⌥L 切换中/英 · ⌘1–⌘9 切换栏目',
+                '⌘K Quick Log · ⌘P Command Palette · ⌘T Theme (Warm/Gold) · ⌥L Language · ⌘1–⌘9 Tabs',
               )}
             />
           ) : null}

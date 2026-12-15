@@ -67,8 +67,8 @@ export function buildOneTapWeightPresets(lastWeightKg?: number | null): OneTapWe
         id: 'wt-same',
         deltaKg: 0,
         weightKg: target,
-        labelZh: `⚡ 一键记 ${target.toFixed(1)} kg (同上次)`,
-        labelEn: `⚡ 1-Tap ${target.toFixed(1)} kg (Same)`,
+        labelZh: `${target.toFixed(1)} kg（同上次）`,
+        labelEn: `${target.toFixed(1)} kg (same as last)`,
         isPrimary: true,
       };
     }
@@ -123,8 +123,8 @@ export const ONE_TAP_WORKOUT_PRESETS: readonly OneTapWorkoutPreset[] = [
     reps: 20,
     weightKg: 20,
     bandLevel: null,
-    labelZh: '⚡ 一键记：俯卧撑 20kg × 20次',
-    labelEn: '⚡ 1-Tap: Push-ups 20kg × 20',
+    labelZh: '俯卧撑 20kg × 20次',
+    labelEn: 'Push-ups 20kg × 20',
     isPrimary: true,
   },
   {
