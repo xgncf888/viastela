@@ -1,15 +1,5 @@
 import { createElement, useEffect, useMemo, useState } from 'react';
-import {
-  type NativeSyntheticEvent,
-  Platform,
-  Pressable,
-  Share,
-  StyleSheet,
-  TextInput,
-  type TextInputKeyPressEventData,
-  View,
-  type ViewStyle,
-} from 'react-native';
+import { Platform, Pressable, Share, StyleSheet, TextInput, type TextInputKeyPressEvent, View, type ViewStyle } from 'react-native';
 
 import {
   type BookkeepingState,
@@ -1195,7 +1185,7 @@ export function BookkeepingLedgerHub({
   }
 
   /** Web: Enter sends, Shift+Enter breaks the line (not while an IME is composing). Phones: Enter breaks the line, the button sends. */
-  function handleChatKeyPress(event: NativeSyntheticEvent<TextInputKeyPressEventData>) {
+  function handleChatKeyPress(event: TextInputKeyPressEvent) {
     if (Platform.OS !== 'web') return;
     const key = event as unknown as {
       key: string;

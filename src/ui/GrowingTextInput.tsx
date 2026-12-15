@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   Platform,
   StyleSheet,
@@ -31,7 +31,7 @@ type Props = Omit<TextInputProps, 'multiline' | 'numberOfLines' | 'style' | 'onC
  */
 export function GrowingTextInput({ minLines, maxLines, fontSize, lineHeight, style, value, onFocus, onBlur, onLayout, ...rest }: Props) {
   const { color } = useTheme();
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [focused, setFocused] = useState(false);
   const [width, setWidth] = useState(0);
   const chrome = 2 * (theme.space.sm + theme.border.width);
