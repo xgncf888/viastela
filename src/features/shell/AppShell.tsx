@@ -105,8 +105,8 @@ function ShellSidebarContent({
   onSelectTab: (tab: (typeof TABS)[number]) => void;
   onOpenPalette: () => void;
 }) {
-  const { color, scheme, toggleTheme } = useTheme();
-  const { locale, toggleLocale, t } = useI18n();
+  const { color } = useTheme();
+  const { locale, t } = useI18n();
   const isStudioRoute = STUDIO_TABS.some((item) => item.id === current);
   const [manualExpanded, setManualExpanded] = useState(false);
   const sidebarLocked = useInteractionLocked();
@@ -177,30 +177,6 @@ function ShellSidebarContent({
       footer={
         <Row justify="between" align="center" gap="xs" wrap>
           <Text variant="muted">{`${brand.webName} v1`}</Text>
-          <Row gap="xs" align="center">
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t('切换主题', 'Toggle theme')}
-              disabled={sidebarLocked}
-              onPress={toggleTheme}
-              style={{ paddingHorizontal: theme.space.xs, paddingVertical: theme.space.xs }}
-            >
-              <Text variant="caption" tone="muted">
-                {scheme === 'dark' ? t('☀ 暖色', '☀ Warm') : t('✦ 暗金', '✦ Gold')}
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t('切换语言', 'Switch language')}
-              disabled={sidebarLocked}
-              onPress={toggleLocale}
-              style={{ paddingHorizontal: theme.space.xs, paddingVertical: theme.space.xs }}
-            >
-              <Text variant="caption" tone="muted">
-                {locale === 'zh' ? 'EN' : '中'}
-              </Text>
-            </Pressable>
-          </Row>
         </Row>
       }
     >
