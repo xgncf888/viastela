@@ -86,7 +86,11 @@ jest.mock('@/ui/Content', () => {
 jest.mock('@/ui/Card', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { createElement: element } = require('react') as typeof import('react');
-  return { Card: ({ children }: { children?: ReactNode }) => element('div', null, children) };
+  return {
+    Card: ({ children }: { children?: ReactNode }) => element('div', null, children),
+    // Chip (「我的 › 设置」) styles its selected state with this.
+    cardSurfaceStyle: () => null,
+  };
 });
 
 jest.mock('@/ui/Button', () => {
@@ -190,6 +194,9 @@ describe('native reminders', () => {
     expect(html).not.toContain('训练日提醒');
     expect(html).not.toContain('月底更新余额提醒');
     expect(html).toContain('删除账号');
+    // Theme and language live in 「我的 › 设置」 on native too.
+    expect(html).toContain('外观');
+    expect(html).toContain('语言');
     expect(listPushSubscriptions).not.toHaveBeenCalled();
     expect(matchMedia).not.toHaveBeenCalled();
     expect(requestPermission).not.toHaveBeenCalled();

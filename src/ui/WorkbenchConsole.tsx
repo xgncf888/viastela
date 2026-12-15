@@ -36,8 +36,8 @@ export function CockpitHeaderBar({
   onOpenScope?: () => void;
   extra?: ReactNode;
 }) {
-  const { color, scheme, toggleTheme } = useTheme();
-  const { locale, toggleLocale, t } = useI18n();
+  const { color } = useTheme();
+  const { t } = useI18n();
   return (
     <View style={styles.headerBar}>
       <View style={[styles.scopeBar, { backgroundColor: color.paperDeep, borderColor: color.line }]}>
@@ -58,34 +58,6 @@ export function CockpitHeaderBar({
           />
           <Text variant="caption" style={styles.scopePillActiveText}>
             {mode === 'charioteer-host' ? t('桌面宿主', 'Desktop Host') : t('本地优先', 'Local Mac')}
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t('切换暖色调与黑金风主题 (⌘T)', 'Toggle Warm Parchment & Obsidian Gold theme (⌘T)')}
-          onPress={toggleTheme}
-          style={({ pressed }) => [
-            styles.scopePill,
-            { backgroundColor: pressed ? color.pressed : 'transparent' },
-          ]}
-        >
-          <Text variant="caption" tone="muted" style={styles.scopePillText}>
-            {scheme === 'dark'
-              ? t('✦ 黑金 ⇄ 暖色', '✦ Gold ⇄ Warm')
-              : t('☀ 暖色 ⇄ 黑金', '☀ Warm ⇄ Gold')}
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t('切换中英文语言 (⌥L)', 'Switch language ZH / EN (⌥L)')}
-          onPress={toggleLocale}
-          style={({ pressed }) => [
-            styles.scopePill,
-            { backgroundColor: pressed ? color.pressed : 'transparent' },
-          ]}
-        >
-          <Text variant="caption" tone="muted" style={styles.scopePillText}>
-            {locale === 'zh' ? '🌐 中/EN' : '🌐 EN/中'}
           </Text>
         </Pressable>
       </View>
@@ -122,7 +94,7 @@ export function CockpitHeaderBar({
 /**
  * Sidebar footer status & quick-action strip:
  * - Live local-first sync box
- * - 3-button shortcut strip (`⌘K`, `⌘T`, `⌥L`)
+ * - Quick-record shortcut (⌘K). Theme and language switches live only in 「我的 › 设置」; ⌘T, ⌥L and ⌘P still work.
  */
 export function WorkbenchSidebarPanel({
   mode,
@@ -143,8 +115,8 @@ export function WorkbenchSidebarPanel({
   onOpenPalette: () => void;
   onOpenScope?: () => void;
 }) {
-  const { color, scheme, toggleTheme } = useTheme();
-  const { locale, toggleLocale, t } = useI18n();
+  const { color } = useTheme();
+  const { t } = useI18n();
   const loggedCount = (weightLogged ? 1 : 0) + (trainingLogged ? 1 : 0) + (studyLogged ? 1 : 0);
 
   return (
@@ -248,38 +220,6 @@ export function WorkbenchSidebarPanel({
           </Text>
           <Text variant="caption" tone="muted" style={styles.footBtnKbd}>
             ⌘K
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t('切换暖色调与黑金风主题', 'Toggle theme')}
-          onPress={toggleTheme}
-          style={({ pressed }) => [
-            styles.sideFootBtn,
-            { backgroundColor: pressed ? color.pressed : 'transparent' },
-          ]}
-        >
-          <Text variant="caption" tone="muted" style={styles.footBtnText}>
-            {scheme === 'dark' ? t('黑金', 'Gold') : t('暖色', 'Warm')}
-          </Text>
-          <Text variant="caption" tone="muted" style={styles.footBtnKbd}>
-            ⌘T
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t('切换中英文语言', 'Switch ZH / EN language')}
-          onPress={toggleLocale}
-          style={({ pressed }) => [
-            styles.sideFootBtn,
-            { backgroundColor: pressed ? color.pressed : 'transparent' },
-          ]}
-        >
-          <Text variant="caption" tone="muted" style={styles.footBtnText}>
-            {locale === 'zh' ? '中/EN' : 'EN/中'}
-          </Text>
-          <Text variant="caption" tone="muted" style={styles.footBtnKbd}>
-            ⌥L
           </Text>
         </Pressable>
       </View>
@@ -685,11 +625,6 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     lineHeight: 15,
     fontWeight: theme.fontWeight.semibold,
-  },
-  scopePillText: {
-    fontSize: 11.5,
-    lineHeight: 15,
-    fontWeight: theme.fontWeight.medium,
   },
   podDot: {
     width: 6.5,
