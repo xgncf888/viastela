@@ -38,6 +38,7 @@ import type { Json } from './database.types';
 import { liveRows } from './live-rows';
 import { localStore } from './local-store';
 import { createPersistedStoreBus, settlePersistedMirrorWrites, type PersistedStoreListener } from './persisted-store';
+import { classifyStudioOutboxItems, setStudioPendingUnknown } from './studio-pending-unknown';
 import { SIGN_OUT_CLEARED_KEYS, STUDIO_OUTBOX_PREFIX, STUDIO_OWNER_KEY } from './studio-storage-keys';
 
 export type StudioSyncStatus = {
@@ -988,7 +989,9 @@ export async function discardStudioOutbox(userId: string | null): Promise<void> 
  * Unsynced Studio ops that sign-out would drop: that user's queue. With `null` (no live session) it is 0,
  * because that sign-out drops no queue. With a user id the queue is read strictly: one that cannot be read
  * (storage throws, broken JSON, valid JSON that is not a list) throws instead of counting 0, so the sign-out
- * hook counts it as 1 and marks the number unknown. (readStudioOutbox stays lenient for the push path.)
+ * hook counts it as 1 and marks the number unknown. A list with entries that have no string kind counts its
+ * readable entries plus 1 for the rest and flags the number unknown (classifyStudioOutboxItems).
+ * (readStudioOutbox stays lenient for the push path.)
  */
 export async function countStudioOutboxOps(userId: string | null): Promise<number> {
   if (!userId) return 0;
@@ -997,5 +1000,9 @@ export async function countStudioOutboxOps(userId: string | null): Promise<numbe
   if (raw === null) raw = await (await localStore()).getItem(outboxKey(userId));
   const items: unknown = raw === null ? [] : JSON.parse(raw);
   if (!Array.isArray(items)) throw new TypeError('unreadable Studio outbox');
-  return items.filter((item) => typeof (item as { kind?: unknown } | null)?.kind === 'string').length;
+  // An entry without a string kind is data we cannot interpret: the count includes the readable ones, and the
+  // number is flagged unknown (never 0, never a silently skipped entry). The hook resets the flag before each count.
+  const { count, unknown } = classifyStudioOutboxItems(items);
+  if (unknown) setStudioPendingUnknown(true);
+  return count;
 }

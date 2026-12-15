@@ -324,4 +324,136 @@ describe('Studio sign-out hook (chunk not loaded)', () => {
     expect(keys.filter((key) => SIGN_OUT_CLEARED_KEYS.includes(key) || key.startsWith(STUDIO_OUTBOX_PREFIX))).toEqual([]);
     for (const key of PRESERVED) expect(keys).toContain(key);
   });
+  describe.each([
+    ['chunk not loaded (count read from storage)', false],
+    ['real Studio chunk loaded (countStudioOutboxOps)', true],
+  ] as const)('an entry without a recognizable kind is data we cannot interpret: unknown, never silently deleted, %s', (_name, realChunk) => {
+    async function prepare(outbox: string): Promise<void> {
+      // Not loaded: a chunk that failed to download, so sign-out does not wait on it and the count comes from storage.
+      setStudioSignOutLoaderForTests(
+        realChunk
+          ? async () => studioSignOut
+          : async () => {
+              throw new Error('Loading chunk failed');
+            },
+      );
+      await seedStudioData(outbox);
+      await Promise.resolve();
+    }
+
+    const KINDLESS = [
+      '[{"id":"a"}]',
+      '[{"kind":5}]',
+      '[{"kind":null}]',
+      '[{}]',
+      '[null]',
+      '["text"]',
+      '[42]',
+    ];
+    for (const stored of KINDLESS) {
+      test('user id, queue ' + stored + ': counts 1, flagged unknown, 「退出登录」 is blocked and nothing is deleted', async () => {
+        await prepare(stored);
+        const authSignOut = jest.fn(async () => undefined);
+
+        await expect(countSignOutPending('user-alpha')).resolves.toBe(1);
+        expect(isStudioPendingUnknown()).toBe(true);
+        const result = await leaveDeviceSession('user-alpha', authSignOut);
+
+        expect(result).toEqual({ status: 'blocked', pending: 1 });
+        expect(isStudioPendingUnknown()).toBe(true);
+        expect(authSignOut).not.toHaveBeenCalled();
+        expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(stored);
+        expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-beta')).toBe(OPS);
+        for (const key of SIGN_OUT_CLEARED_KEYS) expect(await store.getItem(key)).toBe('{"made":"up"}');
+      });
+    }
+
+    test('user id, only kind-less entries (several): counts 1, never one per entry, and is flagged unknown', async () => {
+      const allKindless = '[{"id":"a"},{"kind":5},null]';
+      await prepare(allKindless);
+
+      await expect(countSignOutPending('user-alpha')).resolves.toBe(1);
+      expect(isStudioPendingUnknown()).toBe(true);
+      expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(allKindless);
+    });
+
+    test('no user id, only kind-less entries: 0 and not flagged', async () => {
+      await prepare('[{"id":"a"},{"kind":5},null]');
+
+      await expect(countSignOutPending(null)).resolves.toBe(0);
+      expect(isStudioPendingUnknown()).toBe(false);
+    });
+
+    test('user id, 2 valid ops + 1 kind-less: N is at least the 2 valid ones AND the number is flagged unknown; blocked, nothing deleted', async () => {
+      const mixed = '[{"kind":"upsert_tx"},{"id":"no-kind"},{"kind":"upsert_block"}]';
+      await prepare(mixed);
+      const authSignOut = jest.fn(async () => undefined);
+
+      const n = await countSignOutPending('user-alpha');
+      expect(n).toBeGreaterThanOrEqual(2);
+      expect(n).toBe(3);
+      expect(isStudioPendingUnknown()).toBe(true);
+      // The real chunk would really push the 2 valid ops before blocking (no cloud in a unit test), so the
+      // blocked result is checked on the not-loaded path only; the count and the flag are checked on both.
+      if (!realChunk) {
+        const result = await leaveDeviceSession('user-alpha', authSignOut);
+        expect(result).toEqual({ status: 'blocked', pending: 3 });
+        expect(isStudioPendingUnknown()).toBe(true);
+        expect(authSignOut).not.toHaveBeenCalled();
+      }
+      expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(mixed);
+    });
+
+    test('no user id, 2 valid ops + 1 kind-less: 0, not flagged, nothing deleted', async () => {
+      const mixed = '[{"kind":"upsert_tx"},{"id":"no-kind"},{"kind":"upsert_block"}]';
+      await prepare(mixed);
+
+      await expect(countSignOutPending(null)).resolves.toBe(0);
+      expect(isStudioPendingUnknown()).toBe(false);
+      expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(mixed);
+    });
+
+    test('the unknown flag is per count: a clean queue counted after a kind-less one clears it', async () => {
+      await prepare('[{"id":"a"}]');
+      await expect(countSignOutPending('user-alpha')).resolves.toBe(1);
+      expect(isStudioPendingUnknown()).toBe(true);
+
+      await store.setItem(STUDIO_OUTBOX_PREFIX + 'user-alpha', OPS);
+      await expect(countSignOutPending('user-alpha')).resolves.toBe(2);
+      expect(isStudioPendingUnknown()).toBe(false);
+    });
+
+    test('user id, 「仍然退出」 after the warning: only then is this account\'s queue deleted, the other account\'s stays', async () => {
+      await prepare('[{"id":"a"}]');
+      const authSignOut = jest.fn(async () => undefined);
+
+      await expect(leaveDeviceSession('user-alpha', authSignOut)).resolves.toEqual({ status: 'blocked', pending: 1 });
+      expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe('[{"id":"a"}]');
+      await expect(leaveDeviceSession('user-alpha', authSignOut, { discardPending: true })).resolves.toEqual({ status: 'signed-out' });
+
+      expect(authSignOut).toHaveBeenCalledTimes(1);
+      expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBeNull();
+      expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-beta')).toBe(OPS);
+    });
+
+    test('user id, only well-formed ops: still counted one by one, not unknown', async () => {
+      await prepare(OPS);
+
+      await expect(countSignOutPending('user-alpha')).resolves.toBe(2);
+      expect(isStudioPendingUnknown()).toBe(false);
+    });
+
+    test('no user id: a kind-less queue is 0, not flagged, nothing deleted, sign-out goes through', async () => {
+      await prepare('[{"id":"a"}]');
+      const authSignOut = jest.fn(async () => undefined);
+
+      await expect(countSignOutPending(null)).resolves.toBe(0);
+      expect(isStudioPendingUnknown()).toBe(false);
+      await expect(leaveDeviceSession(null, authSignOut)).resolves.toEqual({ status: 'signed-out' });
+      await leaveDeviceSession(null, authSignOut, { discardPending: true });
+
+      expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe('[{"id":"a"}]');
+      expect(await store.getItem(STUDIO_OUTBOX_PREFIX + 'user-beta')).toBe(OPS);
+    });
+  });
 });

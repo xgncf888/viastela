@@ -43,8 +43,9 @@ export const SIGN_OUT_FLUSH_TIMEOUT_MS = 8_000;
 
 /**
  * A local queue that would be wiped on sign-out (Studio outbox, record outbox).
- * `pendingCount(null)` means there is no live cloud session: count every account's queue
- * on this device, because sign-out without a user id clears all of them.
+ * `pendingCount(null)` means there is no live cloud session: it counts no outbox, because that sign-out
+ * deletes none (the changes stay on the device for the account's next sign-in), so nobody is warned about them.
+ * (The Studio outbox is then 0; record saves still on the wire are still counted.)
  */
 export type SignOutPendingSource = {
   pendingCount: (userId: string | null) => Promise<number>;
@@ -55,7 +56,7 @@ export type SignOutPendingSource = {
   flush: (userId: string, signal: AbortSignal) => Promise<void>;
   /** Resolves once no push for this queue is still running (aborted pushes unwind quickly). */
   settle?: () => Promise<void>;
-  /** Drops the queue before sign-out (「仍然退出」). `null`: every account's queue on this device. */
+  /** Drops the queue before sign-out (「仍然退出」). `null`: nothing (no user id means no outbox is deleted). */
   discard?: (userId: string | null) => Promise<void>;
   /** Fires whenever the queue may have changed, so the sign-out dialog can show a live count. */
   subscribe?: (listener: () => void) => () => void;

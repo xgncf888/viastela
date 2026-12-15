@@ -23,6 +23,7 @@ import {
   syncStudioWithCloud,
   waitForPendingStudioSync,
 } from './studio-sync';
+import { isStudioPendingUnknown, setStudioPendingUnknown } from './studio-pending-unknown';
 import { ensureStudioSignOutHookRegistered, setStudioSignOutLoaderForTests } from './studio-sign-out-hook';
 import { ensureStudioSyncRegistered, studioSignOut } from './studio-sync-registry';
 import { ACCOUNT_DATA_KEYS, SIGN_OUT_CLEARED_KEYS, STUDIO_OUTBOX_PREFIX } from './studio-storage-keys';
@@ -476,6 +477,83 @@ describe('studio-sync bidirectional cloud sync & offline outbox', () => {
     // Only the request already on the wire went out (the server got it before the drop: counts as synced).
     expect(sentWrites).toHaveLength(1);
     expect(await readStudioOutbox('user-alpha')).toEqual([]);
+  });
+
+  describe('entries without a string kind: the push path is unchanged, only the sign-out count treats them as unknown', () => {
+    const KINDLESS = { id: 'no-kind' };
+
+    /** Queues real ops offline, then writes the same queue back with kind-less entries around them. */
+    async function seedMixed(): Promise<{ valid: unknown[]; mixedRaw: string }> {
+      await queueOffline(['混合一', '混合二']);
+      const valid = JSON.parse(localStorage.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha') ?? '[]') as unknown[];
+      expect(valid.length).toBeGreaterThanOrEqual(2);
+      const mixedRaw = JSON.stringify([KINDLESS, ...valid, { kind: 5 }]);
+      localStorage.setItem(STUDIO_OUTBOX_PREFIX + 'user-alpha', mixedRaw);
+      return { valid, mixedRaw };
+    }
+
+    test('readStudioOutbox (push reader) skips kind-less entries, returns the valid ones, and writes nothing', async () => {
+      const { valid, mixedRaw } = await seedMixed();
+
+      expect(await readStudioOutbox('user-alpha')).toEqual(valid);
+      expect(localStorage.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(mixedRaw);
+    });
+
+    test('a queue of only kind-less entries: the push reads it as empty, sends nothing and leaves the stored queue alone', async () => {
+      const raw = JSON.stringify([KINDLESS, { kind: 5 }, null]);
+      localStorage.setItem(STUDIO_OUTBOX_PREFIX + 'user-alpha', raw);
+      sentWrites.length = 0;
+
+      expect(await readStudioOutbox('user-alpha')).toEqual([]);
+      await expect(flushStudioOutbox('user-alpha')).resolves.toEqual([]);
+
+      expect(sentWrites).toHaveLength(0);
+      expect(localStorage.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(raw);
+    });
+
+    test('a push that fails (offline) keeps the valid ops queued; the write-back holds the valid ops only (as before this change)', async () => {
+      const { valid } = await seedMixed();
+      networkOffline = true;
+
+      const remaining = await flushStudioOutbox('user-alpha');
+
+      expect(remaining).toEqual(valid);
+      expect(localStorage.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBe(JSON.stringify(valid));
+    });
+
+    test('a push that succeeds sends the valid ops and empties the key (as before this change)', async () => {
+      await seedMixed();
+      networkOffline = false;
+      sentWrites.length = 0;
+
+      await expect(flushStudioOutbox('user-alpha')).resolves.toEqual([]);
+
+      expect(sentWrites.length).toBeGreaterThanOrEqual(2);
+      expect(localStorage.getItem(STUDIO_OUTBOX_PREFIX + 'user-alpha')).toBeNull();
+    });
+
+    test('countStudioOutboxOps: valid ops keep their count, kind-less ones add 1 and flag unknown; null user id is 0; it writes nothing', async () => {
+      const { valid, mixedRaw } = await seedMixed();
+      const key = STUDIO_OUTBOX_PREFIX + 'user-alpha';
+
+      setStudioPendingUnknown(false);
+      await expect(countStudioOutboxOps('user-alpha')).resolves.toBe(valid.length + 1);
+      expect(isStudioPendingUnknown()).toBe(true);
+      expect(localStorage.getItem(key)).toBe(mixedRaw);
+
+      setStudioPendingUnknown(false);
+      await expect(countStudioOutboxOps(null)).resolves.toBe(0);
+      expect(isStudioPendingUnknown()).toBe(false);
+
+      localStorage.setItem(key, JSON.stringify([KINDLESS, { kind: 5 }]));
+      await expect(countStudioOutboxOps('user-alpha')).resolves.toBe(1);
+      expect(isStudioPendingUnknown()).toBe(true);
+
+      setStudioPendingUnknown(false);
+      localStorage.setItem(key, JSON.stringify(valid));
+      await expect(countStudioOutboxOps('user-alpha')).resolves.toBe(valid.length);
+      expect(isStudioPendingUnknown()).toBe(false);
+    });
   });
 });
 

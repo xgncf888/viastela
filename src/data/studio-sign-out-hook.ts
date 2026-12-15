@@ -22,7 +22,7 @@
 import { registerSignOutCleanup, registerSignOutPending } from './auth';
 import { localStore } from './local-store';
 import { settlePersistedMirrorWrites } from './persisted-store';
-import { isStudioPendingUnknown, setStudioPendingUnknown } from './studio-pending-unknown';
+import { classifyStudioOutboxItems, isStudioPendingUnknown, setStudioPendingUnknown } from './studio-pending-unknown';
 import { isStudioOutboxKeyToClear, SIGN_OUT_CLEARED_KEYS } from './studio-storage-keys';
 import type { StudioSignOutImpl } from './studio-sync-registry';
 
@@ -88,9 +88,10 @@ async function removeKeys(match: (key: string) => boolean): Promise<void> {
 
 /**
  * Unsynced Studio changes read from storage alone, so sign-out can tell the person how many there are even
- * while the Studio chunk is still downloading or failed. Same rule as the real reader: an item with a string
- * kind is one change. Throws when storage cannot be read or a queue is not a JSON array (broken JSON, {}, null:
- * then the answer is "unknown", never 0).
+ * while the Studio chunk is still downloading or failed. Same rule as the real reader (countStudioOutboxOps), both
+ * through classifyStudioOutboxItems: an entry with a string kind is one change; entries without one are data we
+ * cannot interpret and add 1 and flag the number unknown. Throws when storage cannot be read or a queue is not a
+ * JSON array (broken JSON, {}, null): then the answer is "unknown" (1), never 0.
  * With no user id (e.g. an expired session) the answer is 0 on purpose: the count is what sign-out would drop,
  * and that sign-out drops no outbox (isStudioOutboxKeyToClear matches nothing), so no one is warned about
  * changes that stay on the device for their account's next sign-in.
@@ -103,7 +104,9 @@ async function storedPendingCount(userId: string | null): Promise<number> {
     const raw = (typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null) ?? (await store.getItem(key));
     const items: unknown = raw === null ? [] : JSON.parse(raw);
     if (!Array.isArray(items)) throw new TypeError('unreadable Studio outbox');
-    total += items.filter((item) => typeof (item as { kind?: unknown } | null)?.kind === 'string').length;
+    const { count, unknown } = classifyStudioOutboxItems(items);
+    if (unknown) setStudioPendingUnknown(true);
+    total += count;
   }
   return total;
 }
@@ -129,9 +132,9 @@ export function ensureStudioSignOutHookRegistered(): void {
     pendingCount: async (userId) => {
       try {
         // The queue lives in storage, so the count does not wait for the Studio chunk.
-        const count = loaded ? await loaded.pendingCount(userId) : await storedPendingCount(userId);
+        // Both counts raise the flag themselves when an entry cannot be interpreted; this count starts clean.
         setStudioPendingUnknown(false);
-        return count;
+        return loaded ? await loaded.pendingCount(userId) : await storedPendingCount(userId);
       } catch {
         // Cannot read the queue: never "0", or sign-out would look safe.
         setStudioPendingUnknown(true);
