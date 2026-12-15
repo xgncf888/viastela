@@ -234,8 +234,8 @@ for (const from of ['今日', '我的'] as const) {
       await page.goto('/me');
     } else {
       // Today: the Studio panel is empty, the page still works, and the record sheet opens (G1 does not need Studio).
-      await expect(page.getByRole('button', { name: /^展开 星途工作室/ })).toBeVisible();
-      await page.getByRole('button', { name: /^展开 星途工作室/ }).click();
+      await expect(page.getByRole('button', { name: /^展开 工作室/ })).toBeVisible();
+      await page.getByRole('button', { name: /^展开 工作室/ }).click();
       await expect(tabBar).toBeVisible();
       await recordButton(page).click();
       await expect(page.getByRole('textbox', { name: '体重（kg）' })).toBeVisible();
