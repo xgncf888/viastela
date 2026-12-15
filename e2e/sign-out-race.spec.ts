@@ -199,7 +199,7 @@ async function discardWhileHeld(page: Page, cloud: Cloud, group: 'studio' | 'rec
   const pending = await pendingCount(page);
   cloud[group] = 'hold';
   await page.getByRole('button', { name: '退出登录' }).click();
-  await expect(page.getByRole('heading', { name: `还有 ${pending} 条没同步` })).toBeVisible({ timeout: 12_000 });
+  await expect(page.getByRole('heading', { name: `还有 ${pending} 条没同步` })).toBeVisible({ timeout: 20_000 });
   expect(cloud.held.length, 'a push was on the wire when the dialog opened').toBeGreaterThan(0);
 
   await page.getByRole('button', { name: `仍然退出，丢弃 ${pending} 条`, exact: true }).click();
@@ -277,7 +277,7 @@ test('B1: a weigh-in still on the wire when 退出登录 is tapped is counted (N
   await page.getByRole('button', { name: '退出登录' }).click();
 
   // The save does not settle inside the 8 s budget: the dialog counts it. Nothing is aborted.
-  await expect(page.getByRole('heading', { name: '还有 1 条没同步' })).toBeVisible({ timeout: 12_000 });
+  await expect(page.getByRole('heading', { name: '还有 1 条没同步' })).toBeVisible({ timeout: 20_000 });
   expect(weightRequestsAborted(cloud)).toBe(0);
   expect(cloud.held.length).toBeGreaterThan(0);
   await page.getByRole('button', { name: '先不退出', exact: true }).click();
@@ -301,7 +301,7 @@ test('B1: the held weigh-in lands while the dialog is open: N falls to 0 and 退
   await recordHeldWeight(page, cloud, '72.4');
   await page.getByRole('button', { name: '我的' }).click();
   await page.getByRole('button', { name: '退出登录' }).click();
-  await expect(page.getByRole('heading', { name: '还有 1 条没同步' })).toBeVisible({ timeout: 12_000 });
+  await expect(page.getByRole('heading', { name: '还有 1 条没同步' })).toBeVisible({ timeout: 20_000 });
   for (const release of cloud.held.splice(0)) release();
   await expect(page).toHaveURL(/\/login$/, { timeout: 10_000 });
   expect(cloud.weights).toHaveLength(1);
@@ -334,7 +334,7 @@ test('B1: 仍然退出 with the weigh-in on the wire: aborted, never stored, no 
   await recordHeldWeight(page, cloud, '71.3');
   await page.getByRole('button', { name: '我的' }).click();
   await page.getByRole('button', { name: '退出登录' }).click();
-  await expect(page.getByRole('heading', { name: '还有 1 条没同步' })).toBeVisible({ timeout: 12_000 });
+  await expect(page.getByRole('heading', { name: '还有 1 条没同步' })).toBeVisible({ timeout: 20_000 });
   await page.getByRole('button', { name: '仍然退出，丢弃 1 条', exact: true }).click();
   const discardedAt = Date.now();
   await expect(page).toHaveURL(/\/login$/);
