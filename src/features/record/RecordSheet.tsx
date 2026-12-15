@@ -302,7 +302,7 @@ function RecordForm({ prefillKg, initialType }: { prefillKg: number | null; init
           <Stack gap="xs">
             <Row justify="between" align="center">
               <CockpitPillButton
-                label={presetsExpanded ? '⚡ 收起一键秒存预设 ▲' : '⚡ 展开一键秒存预设 ▼'}
+                label={presetsExpanded ? '收起常用体重 ▲' : '展开常用体重 ▼'}
                 active={presetsExpanded}
                 onPress={() => setPresetsExpanded((open) => !open)}
               />
@@ -317,7 +317,7 @@ function RecordForm({ prefillKg, initialType }: { prefillKg: number | null; init
                     onPress={() => {
                       if (!draftId.current) draftId.current = createId();
                       void saveWeight(preset.weightKg, draftId.current);
-                      showToast({ text: `✓ 已一键记入 ${preset.weightKg.toFixed(1)} kg` });
+                      showToast({ text: `已记下 ${preset.weightKg.toFixed(1)} kg` });
                       closeRecordSheet();
                     }}
                   />
@@ -362,7 +362,7 @@ function RecordForm({ prefillKg, initialType }: { prefillKg: number | null; init
           <Stack gap="xs">
             <Row justify="between" align="center">
               <CockpitPillButton
-                label={presetsExpanded ? '⚡ 收起快捷训练预设 ▲' : '⚡ 展开快捷训练预设 ▼'}
+                label={presetsExpanded ? '收起常用训练 ▲' : '展开常用训练 ▼'}
                 active={presetsExpanded}
                 onPress={() => setPresetsExpanded((open) => !open)}
               />
@@ -382,7 +382,7 @@ function RecordForm({ prefillKg, initialType }: { prefillKg: number | null; init
                         bandLevel: preset.bandLevel,
                         existingId: createId(),
                       });
-                      showToast({ text: `✓ 已一键记入：${preset.exerciseZh} × ${preset.reps}次` });
+                      showToast({ text: `已记下：${preset.exerciseZh} ${preset.reps} 次` });
                       closeRecordSheet();
                     }}
                   />
@@ -549,7 +549,7 @@ function RecordForm({ prefillKg, initialType }: { prefillKg: number | null; init
           <Stack gap="xs">
             <Row justify="between" align="center">
               <CockpitPillButton
-                label={presetsExpanded ? '⚡ 收起专注预设 ▲' : '⚡ 展开专注预设 ▼'}
+                label={presetsExpanded ? '收起常用学习 ▲' : '展开常用学习 ▼'}
                 active={presetsExpanded}
                 onPress={() => setPresetsExpanded((open) => !open)}
               />
@@ -559,7 +559,7 @@ function RecordForm({ prefillKg, initialType }: { prefillKg: number | null; init
                 {ONE_TAP_FOCUS_PRESETS.map((preset) => (
                   <CockpitPillButton
                     key={preset.id}
-                    label={`⚡ ${preset.topicZh} · ${preset.durationMinutes}m`}
+                    label={`${preset.topicZh} · ${preset.durationMinutes} 分钟`}
                     active={preset.isPrimary}
                     onPress={() => {
                       void study.saveRecord({
@@ -568,7 +568,7 @@ function RecordForm({ prefillKg, initialType }: { prefillKg: number | null; init
                         note: '一键专注打卡',
                         existingId: createId(),
                       });
-                      showToast({ text: `✓ 已一键记入：${preset.topicZh} (${preset.durationMinutes}m)` });
+                      showToast({ text: `已记下：${preset.topicZh} ${preset.durationMinutes} 分钟` });
                       closeRecordSheet();
                     }}
                   />
@@ -661,7 +661,7 @@ function RecordForm({ prefillKg, initialType }: { prefillKg: number | null; init
           <Button label="保存" fill onPress={() => void onSaveStudy()} />
         </Stack>
       ) : (
-        <Suspense fallback={<Text variant="muted">即将推出…</Text>}>
+        <Suspense fallback={<Text variant="muted">读取中…</Text>}>
           <LazyRecordStudioTabs
             mode={type === 'ledger' ? 'ledger' : 'block'}
             daySwitch={daySwitch}

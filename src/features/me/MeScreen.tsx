@@ -8,6 +8,7 @@ import { useAuth } from '@/features/auth/AuthProvider';
 import { AvatarPicker } from '@/features/me/AvatarPicker';
 import { homeScreenInstallHint } from '@/features/me/home-screen-hint';
 import { RemindersCard } from '@/features/me/RemindersCard';
+import { SettingsCard } from '@/features/me/SettingsCard';
 import { StudioEntry } from '@/features/me/StudioEntry';
 import { SIGN_OUT_FAILED_EN, SIGN_OUT_FAILED_ZH, SIGN_OUT_LEAVING_EN, SIGN_OUT_LEAVING_ZH, SignOutFailedNotice } from '@/features/auth/SignOutFailed';
 import { unsyncedSignOutCopy, useGuardedSignOut } from '@/features/me/use-guarded-sign-out';
@@ -190,6 +191,7 @@ export function MeScreen() {
             {hint && !dialogOpen ? <Field label="添加到主屏幕" value={hint} /> : null}
           </Stack>
         </Card>
+        <SettingsCard />
         {Platform.OS === 'web' ? <RemindersCard /> : null}
         <Button label="隐私政策" variant="ghost" onPress={() => router.push('/privacy')} />
 
