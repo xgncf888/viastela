@@ -15,6 +15,7 @@ import {
   type LifeMilestone,
   sortMilestonesByUrgency,
 } from '@/core/life-milestones-okr';
+import { CAPSULE_MAX, clampToLimit } from '@/core/input-limits';
 import { type StudyRecord } from '@/core/study';
 import { type ActiveTimerSession, type TimeBlockItem } from '@/core/time-block-tracker';
 import { type TrainingSet } from '@/core/training';
@@ -41,6 +42,7 @@ import { readActiveTimer, readTimeBlocks } from '@/data/time-block-tracker';
 import { useI18n } from './use-i18n';
 
 import { Button } from './Button';
+import { CharCounter } from './CharCounter';
 import { Card, cardSurfaceStyle } from './Card';
 import { Chip } from './Chip';
 import { ChipGroup } from './ChipGroup';
@@ -612,9 +614,10 @@ export function LifeSynergyPlaygroundHub({
                 <TextField
                   label="信件正文"
                   value={capMessage}
-                  onChangeText={setCapMessage}
+                  onChangeText={(text) => setCapMessage(clampToLimit(text, CAPSULE_MAX))}
                   placeholder="写下此刻的目标、体重与资产状态，或者对未来纪念日的期许..."
                 />
+                <CharCounter value={capMessage} max={CAPSULE_MAX} />
                 <Row gap="sm">
                   <Button label="封存时间胶囊" onPress={onCreateCapsule} />
                   <Button label="取消" variant="ghost" onPress={() => setCapsuleFormOpen(false)} />

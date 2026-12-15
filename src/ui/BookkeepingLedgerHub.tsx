@@ -42,6 +42,7 @@ import {
   shiftYearMonth,
   spinCoupleWishGacha,
 } from '@/core/bookkeeping';
+import { CHAT_MAX, clampToLimit } from '@/core/input-limits';
 import { formatMonthDay, weekdayLabel } from '@/core/local-day';
 import {
   addLedgerTransaction,
@@ -77,6 +78,7 @@ import { computeExpenseLifeHours, evaluateBuyTimeDecision } from '@/core/time-pr
 import { recordPledgeReward } from '@/data/life-gamification';
 import { readEffectiveTimePricing, subscribeTimePricingStore } from '@/data/time-pricing';
 
+import { CharCounter } from './CharCounter';
 import { Text } from './Text';
 import { theme } from './theme';
 import { useTheme } from './ThemeProvider';
@@ -2092,19 +2094,22 @@ export function BookkeepingLedgerHub({
             </View>
           ) : null}
 
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <TextInput
-              value={chatInput}
-              onChangeText={setChatInput}
-              onSubmitEditing={handleSendChat}
-              placeholder={t(`给${state.coupleProfile.partnerName}发消息或讨论账单…`, 'Message your partner…')}
-              placeholderTextColor={pal.muted}
-              style={[
-                styles.smartInput,
-                { height: 34, backgroundColor: pal.inputBg, borderColor: pal.pinkBorder, color: pal.ink },
-                Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as ViewStyle) : null,
-              ]}
-            />
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+            <View style={{ flex: 1, minWidth: 240 }}>
+              <TextInput
+                value={chatInput}
+                onChangeText={(text) => setChatInput(clampToLimit(text, CHAT_MAX))}
+                onSubmitEditing={handleSendChat}
+                placeholder={t(`给${state.coupleProfile.partnerName}发消息或讨论账单…`, 'Message your partner…')}
+                placeholderTextColor={pal.muted}
+                style={[
+                  styles.smartInput,
+                  { flex: 0, minWidth: 0, height: 34, backgroundColor: pal.inputBg, borderColor: pal.pinkBorder, color: pal.ink },
+                  Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as ViewStyle) : null,
+                ]}
+              />
+              <CharCounter value={chatInput} max={CHAT_MAX} />
+            </View>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="发送双人聊天消息"
