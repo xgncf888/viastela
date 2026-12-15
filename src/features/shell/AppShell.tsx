@@ -37,6 +37,7 @@ import { Row, Stack } from '@/ui/layout';
 import { Text } from '@/ui/Text';
 import { useTheme } from '@/ui/ThemeProvider';
 import { theme } from '@/ui/theme';
+import { useInteractionLocked } from '@/ui/interaction-lock';
 import { useI18n } from '@/ui/use-i18n';
 import { lazyStudio } from '@/features/shell/lazy-studio';
 
@@ -108,6 +109,7 @@ function ShellSidebarContent({
   const { locale, toggleLocale, t } = useI18n();
   const isStudioRoute = STUDIO_TABS.some((item) => item.id === current);
   const [manualExpanded, setManualExpanded] = useState(false);
+  const sidebarLocked = useInteractionLocked();
   const studioExpanded = isStudioRoute || manualExpanded;
 
   return (
@@ -119,6 +121,7 @@ function ShellSidebarContent({
             accessibilityRole="button"
             accessibilityLabel={studioExpanded ? t('收起工作室', 'Collapse Studio') : t('展开工作室', 'Expand Studio')}
             accessibilityState={{ expanded: studioExpanded }}
+            disabled={sidebarLocked}
             onPress={() => setManualExpanded((prev) => (isStudioRoute ? false : !prev))}
             style={({ pressed }) => ({
               minHeight: theme.layout.controlMini,
@@ -153,6 +156,7 @@ function ShellSidebarContent({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={t('打开指令台', 'Open Command Palette')}
+                disabled={sidebarLocked}
                 onPress={onOpenPalette}
                 style={({ pressed }) => ({
                   minHeight: theme.layout.controlMini,
@@ -177,6 +181,7 @@ function ShellSidebarContent({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t('切换主题', 'Toggle theme')}
+              disabled={sidebarLocked}
               onPress={toggleTheme}
               style={{ paddingHorizontal: theme.space.xs, paddingVertical: theme.space.xs }}
             >
@@ -187,6 +192,7 @@ function ShellSidebarContent({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t('切换语言', 'Switch language')}
+              disabled={sidebarLocked}
               onPress={toggleLocale}
               style={{ paddingHorizontal: theme.space.xs, paddingVertical: theme.space.xs }}
             >
@@ -336,13 +342,15 @@ export function AppShell({ children }: { children: ReactNode }) {
     return false;
   }, []);
 
+  // Signing out: no way back into the leaving account's screens (interaction-lock.tsx).
+  const locked = useInteractionLocked();
   const go = useCallback(
     (tab: (typeof TABS)[number]) => {
-      if (tab.id === current) return;
+      if (locked || tab.id === current) return;
       setArmed({ id: tab.id, route: routeTab });
       router.replace(tab.href);
     },
-    [current, routeTab],
+    [current, locked, routeTab],
   );
 
   useEffect(() => {

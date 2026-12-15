@@ -3,6 +3,7 @@ import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'reac
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BrandMark } from './BrandMark';
+import { useInteractionLocked } from './interaction-lock';
 import { layoutClassForWidth, type LayoutClass } from './layout-class';
 import { createNavPress } from './nav-press';
 import { NavIcon } from './NavIcon';
@@ -154,20 +155,24 @@ export function NavItem({
   const side = placement === 'side';
   const presses = useRef(createNavPress());
   const [hovered, setHovered] = useState(false);
+  const locked = useInteractionLocked();
 
   return (
     <Pressable
       {...immediatePressProps(Platform.OS === 'web')}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ selected }}
+      accessibilityState={{ selected, disabled: locked }}
+      disabled={locked}
       aria-selected={Platform.OS === 'web' ? selected : undefined}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
       onPressIn={() => {
+        if (locked) return;
         if (!selected || allowRepeatPress) presses.current.pressIn(onPress);
       }}
       onPress={() => {
+        if (locked) return;
         if (!selected || allowRepeatPress) presses.current.press(onPress);
       }}
       onPressOut={() => {

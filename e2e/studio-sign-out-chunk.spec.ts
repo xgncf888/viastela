@@ -7,10 +7,17 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 
 import { closeRecordSheet, recordButton, waitForTodayLoaded } from './selectors';
 import { authSession, userId } from './session';
+import { dumpLeftovers, finishStorageTrace, installSlowCacheLookup, installStorageTrace, STORAGE_TRACE, traceMark, type LeftoverDump } from './storage-trace';
 
 test.describe.configure({ timeout: 90_000 });
 // The service worker would answer the chunk request itself and page.route would never see it.
 test.use({ actionTimeout: 15_000, serviceWorkers: 'block' });
+
+// Race investigation (STORAGE_TRACE=1 only): localStorage writes are logged, see storage-trace.ts.
+const leftoverDumps = new WeakMap<Page, LeftoverDump[]>();
+test.afterEach(async ({ page }, testInfo) => {
+  await finishStorageTrace(page, testInfo, leftoverDumps.get(page) ?? null);
+});
 
 const cors = {
   'access-control-allow-origin': '*',
@@ -39,6 +46,8 @@ function newState(): State {
 }
 
 async function install(page: Page, state: State): Promise<void> {
+  await installStorageTrace(page);
+  await installSlowCacheLookup(page);
   await page.route('**/*', async (route: Route) => {
     const request = route.request();
     const url = request.url();
@@ -191,6 +200,7 @@ async function expectCountDialog(page: Page, count?: number): Promise<void> {
  * its empty default (keys stay, content is empty), and drops the outbox and the owner.
  */
 async function expectDeviceCleared(page: Page, sweep = true): Promise<void> {
+  if (STORAGE_TRACE) leftoverDumps.set(page, await dumpLeftovers(page, MARKER, userId));
   const keys = await studioKeysOnDevice(page);
   if (sweep) expect(keys, 'no Studio key is left on the device').toEqual([]);
   else expect(keys.filter((key) => key.startsWith('viastela.studio-')), 'no outbox, no owner').toEqual([]);
@@ -201,6 +211,7 @@ async function expectDeviceCleared(page: Page, sweep = true): Promise<void> {
 async function expectNextAccountSeesNothing(page: Page, state: State): Promise<void> {
   state.chunk = 'ok';
   state.person = SECOND_PERSON;
+  await traceMark(page, 'b-signin');
   await signIn(page);
   await page.goto('/ledger');
   await expect(page.getByText('记账', { exact: false }).first()).toBeVisible();
@@ -259,6 +270,7 @@ for (const from of ['今日', '我的'] as const) {
     await page.getByRole('button', { name: '退出登录' }).click();
     await expectCountDialog(page, queued);
     const discardedAt = Date.now();
+    await traceMark(page, 'cleanup-start');
     await page.getByRole('button', { name: /^仍然退出，丢弃 \d+ 条$/ }).click();
     await expect(page).toHaveURL(/\/login$/);
     await expectDeviceCleared(page);
@@ -279,6 +291,7 @@ test('Studio chunk held on the wire, never arrives: 退出登录 still shows N w
   await page.getByRole('button', { name: '退出登录' }).click();
   await expect(page.getByRole('button', { name: '正在同步…' })).toBeVisible();
   await expectCountDialog(page, queued);
+  await traceMark(page, 'cleanup-start');
   await page.getByRole('button', { name: /^仍然退出，丢弃 \d+ 条$/ }).click();
   await expect(page).toHaveURL(/\/login$/);
   // The chunk is still on the wire: the Studio data, the outbox and the owner are already gone.
@@ -304,6 +317,7 @@ test('Studio chunk arrives while the dialog is open: the count stays a number, a
   for (const release of state.held.splice(0)) release();
   await page.waitForTimeout(1_500);
   await expectCountDialog(page);
+  await traceMark(page, 'cleanup-start');
   await page.getByRole('button', { name: /^仍然退出，丢弃 \d+ 条$/ }).click();
   await expect(page).toHaveURL(/\/login$/);
   await expectDeviceCleared(page, false);
@@ -324,6 +338,7 @@ test('Studio chunk still downloading when 退出登录 is tapped but lands insid
 
   await expectCountDialog(page);
   expect(state.writes.length, 'the real push ran once the chunk arrived').toBeGreaterThan(pushesBefore);
+  await traceMark(page, 'cleanup-start');
   await page.getByRole('button', { name: /^仍然退出，丢弃 \d+ 条$/ }).click();
   await expect(page).toHaveURL(/\/login$/);
   await expectDeviceCleared(page, false);

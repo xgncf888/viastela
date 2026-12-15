@@ -9,6 +9,7 @@ import { AvatarPicker } from '@/features/me/AvatarPicker';
 import { homeScreenInstallHint } from '@/features/me/home-screen-hint';
 import { RemindersCard } from '@/features/me/RemindersCard';
 import { StudioEntry } from '@/features/me/StudioEntry';
+import { SIGN_OUT_FAILED_EN, SIGN_OUT_FAILED_ZH, SIGN_OUT_LEAVING_EN, SIGN_OUT_LEAVING_ZH, SignOutFailedNotice } from '@/features/auth/SignOutFailed';
 import { unsyncedSignOutCopy, useGuardedSignOut } from '@/features/me/use-guarded-sign-out';
 import { useShellInset } from '@/ui/chrome';
 import { useOptionalStudy } from '@/features/study/StudyProvider';
@@ -24,6 +25,8 @@ import { Screen } from '@/ui/Screen';
 import { Text } from '@/ui/Text';
 import { TextField } from '@/ui/TextField';
 import { showToast } from '@/ui/toast';
+import { InteractionLockProvider } from '@/ui/interaction-lock';
+import { useI18n } from '@/ui/use-i18n';
 import { StudioLoadingFallback, StudioSectionToggle } from '@/ui/WorkbenchPills';
 import { lazyStudio } from '@/features/shell/lazy-studio';
 
@@ -60,6 +63,13 @@ export function MeScreen() {
   const value = draft ?? daySwitch;
   const localAccount = isLocalOnlySession(session);
   const hint = installHint();
+  const { t } = useI18n();
+  const leaveFailed = guardedSignOut.phase === 'failed';
+  const leaving = guardedSignOut.phase === 'syncing' || guardedSignOut.phase === 'leaving';
+  const leavingLabel = guardedSignOut.phase === 'syncing' ? '正在同步…' : t(SIGN_OUT_LEAVING_ZH, SIGN_OUT_LEAVING_EN);
+  const dialogOpen =
+    guardedSignOut.phase === 'blocked' ||
+    (guardedSignOut.origin === 'dialog' && (guardedSignOut.phase === 'leaving' || leaveFailed));
 
   const liveWeights = excludePending(weight.records ?? [], weight.pendingDeleteIds ?? new Set());
   const liveTrainingSets = excludePending(training?.sets ?? [], training?.pendingDeleteIds ?? new Set());
@@ -127,6 +137,28 @@ export function MeScreen() {
     }
   }
 
+  if (leaveFailed) {
+    // The cleanup failed: nothing of the account is shown, only the failure line and 「重试」 (Hazel). From the
+    // dialog the dialog stays, with the same line and 「重试」.
+    return (
+      <Screen>
+        <Content width="wide" inset={inset}>
+          <ScreenHeader kicker="我的" title={brand.displayName} />
+          {guardedSignOut.origin === 'me' ? (
+            <SignOutFailedNotice retrying={guardedSignOut.retrying} onRetry={guardedSignOut.retry} />
+          ) : null}
+        </Content>
+        {guardedSignOut.origin === 'dialog' ? (
+          <Dialog visible title={t('退出登录', 'Sign out')} body={t(SIGN_OUT_FAILED_ZH, SIGN_OUT_FAILED_EN)} onClose={() => undefined}>
+            <InteractionLockProvider value={false}>
+              <Button label={t('重试', 'Retry')} variant="secondary" fill loading={guardedSignOut.retrying} onPress={guardedSignOut.retry} />
+            </InteractionLockProvider>
+          </Dialog>
+        ) : null}
+      </Screen>
+    );
+  }
+
   return (
     <Screen>
       <Content width="wide" inset={inset}>
@@ -155,7 +187,7 @@ export function MeScreen() {
             />
             <Button label="保存" onPress={() => void onSave()} loading={saving} loadingLabel="保存中…" />
             {/* The install hint never shows behind the sign-out question. */}
-            {hint && guardedSignOut.phase !== 'blocked' ? <Field label="添加到主屏幕" value={hint} /> : null}
+            {hint && !dialogOpen ? <Field label="添加到主屏幕" value={hint} /> : null}
           </Stack>
         </Card>
         {Platform.OS === 'web' ? <RemindersCard /> : null}
@@ -187,8 +219,9 @@ export function MeScreen() {
               <Button
                 label="退出登录"
                 variant="secondary"
-                loading={guardedSignOut.phase === 'syncing' || guardedSignOut.phase === 'leaving'}
-                loadingLabel={guardedSignOut.phase === 'syncing' ? '正在同步…' : undefined}
+                // Disabled from the tap (interaction lock); the spinner only after 300 ms (Hazel).
+                loading={leaving && guardedSignOut.origin === 'me' && guardedSignOut.slow}
+                loadingLabel={leavingLabel}
                 onPress={guardedSignOut.start}
               />
               <Button label="删除账号" variant="ghost" tone="danger" onPress={() => router.push('/account/delete')} />
@@ -257,10 +290,17 @@ export function MeScreen() {
       </Content>
       {/* Outside the scroll content, at the screen root. Esc and the backdrop both mean 「先不退出」.
           Nothing is dropped without the danger button. */}
-      {guardedSignOut.phase === 'blocked' ? (
+      {dialogOpen ? (
         <Dialog visible title={unsynced.title} body={unsynced.body} onClose={guardedSignOut.keep}>
           <Button label={unsynced.keep} variant="secondary" fill onPress={guardedSignOut.keep} />
-          <Button label={unsynced.discard} variant="ghost" tone="danger" onPress={guardedSignOut.discard} />
+          <Button
+            label={unsynced.discard}
+            variant="ghost"
+            tone="danger"
+            loading={guardedSignOut.phase === 'leaving' && guardedSignOut.slow}
+            loadingLabel={t(SIGN_OUT_LEAVING_ZH, SIGN_OUT_LEAVING_EN)}
+            onPress={guardedSignOut.discard}
+          />
         </Dialog>
       ) : null}
     </Screen>

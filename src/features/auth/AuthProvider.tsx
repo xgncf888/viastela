@@ -1,8 +1,28 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { router } from 'expo-router';
 
-import { isLocalOnlySession, readSawCloudSession, rememberCloudSession, subscribeAuth, subscribeSessionExpired, takeExplicitLeave, writeHoldApp, type AuthSession } from '@/data/auth';
+import {
+  finishInterruptedSignOut,
+  isLocalOnlySession,
+  readSawCloudSession,
+  rememberCloudSession,
+  retrySignOutCleanup,
+  signOutUiState,
+  subscribeAuth,
+  subscribeSessionExpired,
+  subscribeSignOutUi,
+  takeExplicitLeave,
+  writeHoldApp,
+  type AuthSession,
+  type SignOutUiState,
+} from '@/data/auth';
+import { SignOutStartupScreen } from '@/features/auth/SignOutFailed';
+import { InteractionLockProvider } from '@/ui/interaction-lock';
 import { showToast } from '@/ui/toast';
+
+/** Hazel: a start-up cleanup that finishes inside this shows nothing at all. */
+const STARTUP_QUIET_MS = 300;
+type StartupPhase = 'checking' | 'slow' | 'failed' | 'done';
 
 type AuthContextValue = {
   ready: boolean;
@@ -29,6 +49,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const sessionRef = useRef<AuthSession | null>(null);
   const needsReauthRef = useRef(false);
   const reauthRequestedRef = useRef(false);
+  const [startup, setStartup] = useState<StartupPhase>('checking');
+  const [startupRetrying, setStartupRetrying] = useState(false);
+  const [signOutUi, setSignOutUi] = useState<SignOutUiState>(signOutUiState);
+
+  useEffect(() => subscribeSignOutUi(() => setSignOutUi(signOutUiState())), []);
+
+  // App start: an interrupted sign-out is finished before anything renders (local mode too).
+  useEffect(() => {
+    let alive = true;
+    const quiet = setTimeout(() => {
+      if (alive) setStartup((phase) => (phase === 'checking' ? 'slow' : phase));
+    }, STARTUP_QUIET_MS);
+    void finishInterruptedSignOut().then((result) => {
+      clearTimeout(quiet);
+      if (alive) setStartup(result === 'failed' ? 'failed' : 'done');
+    });
+    return () => {
+      alive = false;
+      clearTimeout(quiet);
+    };
+  }, []);
+
+  const retryStartup = useMemo(
+    () => () => {
+      setStartupRetrying(true);
+      void retrySignOutCleanup()
+        .then(() => setStartup('done'))
+        .catch(() => setStartup('failed'))
+        .finally(() => setStartupRetrying(false));
+    },
+    [],
+  );
 
   useEffect(
     () =>
@@ -40,6 +92,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
+    // Nothing subscribes (no session read, no sync, no push) until the start-up cleanup has finished.
+    if (startup !== 'done') return undefined;
     const fallbackTimer = setTimeout(() => {
       setReady(true);
     }, 2500);
@@ -88,7 +142,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearTimeout(fallbackTimer);
       unsub();
     };
-  }, []);
+  }, [startup]);
 
   const requestLogin = useMemo(() => {
     return () => {
@@ -104,10 +158,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({ ready, session, holdApp, needsReauth, reauthRequested, requestLogin }),
     [ready, session, holdApp, needsReauth, reauthRequested, requestLogin],
   );
+  if (startup !== 'done') {
+    return <SignOutStartupScreen phase={startup} retrying={startupRetrying} onRetry={retryStartup} />;
+  }
   return (
     <AuthContext.Provider value={value}>
-      <LocalModeToast session={session} />
-      {children}
+      {/* Signing out: every button is disabled from the tap; no way back to the leaving account. */}
+      <InteractionLockProvider value={signOutUi !== 'idle'}>
+        <LocalModeToast session={session} />
+        {children}
+      </InteractionLockProvider>
     </AuthContext.Provider>
   );
 }

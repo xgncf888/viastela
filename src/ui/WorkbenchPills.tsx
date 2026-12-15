@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { tr } from '@/core/i18n';
 
+import { useInteractionLocked } from './interaction-lock';
 import { Card } from './Card';
 import { Text } from './Text';
 import { theme } from './theme';
@@ -165,11 +166,13 @@ export function StudioSectionToggle({
   onToggle: () => void;
 }) {
   const { color } = useTheme();
+  const locked = useInteractionLocked();
   return (
     <Pressable
+      disabled={locked}
       accessibilityRole="button"
       accessibilityLabel={expanded ? tr(`收起 ${title}`, `Collapse ${title}`) : tr(`展开 ${title}`, `Expand ${title}`)}
-      accessibilityState={{ expanded }}
+      accessibilityState={{ expanded, disabled: locked }}
       onPress={onToggle}
       style={({ pressed }) => [
         styles.sectionToggle,
