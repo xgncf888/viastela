@@ -107,10 +107,12 @@ describe('data/record-outbox', () => {
     expect(await outboxCount('user-a')).toBe(2);
     expect(await outboxCount('user-b')).toBe(1);
     expect(await outboxCount('user-c')).toBe(0);
-    expect(await outboxCount(null)).toBe(3);
+    // No user id reads no outbox (sign-out with no user id deletes none, so it counts none).
+    expect(await outboxCount(null)).toBe(0);
     expect(changes.length).toBeGreaterThanOrEqual(3);
     await clearRecordOutbox('user-a');
-    expect(await outboxCount(null)).toBe(1);
+    expect(await outboxCount('user-a')).toBe(0);
+    expect(await outboxCount('user-b')).toBe(1);
     unsubscribe();
   });
 

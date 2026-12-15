@@ -86,17 +86,17 @@ function enqueueAllowed(startedAtEpoch: number | undefined): () => boolean {
 export type PendingRecordOps = { keys: Set<string>; unknown: number };
 
 /**
- * Records that failed to save for a network reason and would be dropped by sign-out, as op keys.
- * `null` (no live session) reads every account's outbox, because that sign-out clears all of them.
+ * Records that failed to save for a network reason and would be dropped by sign-out, as op keys: that account's
+ * outbox. `null` (no user id, e.g. an expired session) is none: that sign-out deletes no outbox, so nothing is
+ * lost and nobody is warned about changes that stay on the device for their account's next sign-in.
  * A queue that cannot be read (storage error, broken JSON, not a queue) adds 1 to `unknown`, never 0.
  */
 export async function pendingRecordOps(userId: string | null): Promise<PendingRecordOps> {
   const pending: PendingRecordOps = { keys: new Set(), unknown: 0 };
+  if (!userId) return pending;
   try {
     const store = await localStore();
-    const storageKeys = userId
-      ? [recordOutboxKey(userId)]
-      : (await store.getAllKeys()).filter((key) => key.startsWith(PREFIX));
+    const storageKeys = [recordOutboxKey(userId)];
     for (const storageKey of storageKeys) {
       let snapshot: OutboxSnapshot | null;
       try {
@@ -172,19 +172,29 @@ export function recordOutboxEpoch(): number {
   return clearEpoch;
 }
 
-export async function clearRecordOutbox(userId?: string): Promise<void> {
+/** Sign-out: drops this account's outbox only. With no user id sign-out calls nothing here (no outbox is deleted). */
+export async function clearRecordOutbox(userId: string): Promise<void> {
   clearEpoch += 1;
   try {
-    const store = await localStore();
-    if (userId === undefined) {
-      const keys = await store.getAllKeys();
-      await Promise.all(keys.filter((key) => key.startsWith(PREFIX)).map((key) => store.removeItem(key)));
-      return;
-    }
     if (userId.trim().length === 0) return;
+    const store = await localStore();
     await store.removeItem(recordOutboxKey(userId));
   } catch {
     // Ignore storage clear errors during sign-out.
+  } finally {
+    bus.emit();
+  }
+}
+
+/** Every account's outbox. Only clearLocalModeData (dev-only) may call this. */
+export async function clearAllRecordOutboxes(): Promise<void> {
+  clearEpoch += 1;
+  try {
+    const store = await localStore();
+    const keys = await store.getAllKeys();
+    await Promise.all(keys.filter((key) => key.startsWith(PREFIX)).map((key) => store.removeItem(key)));
+  } catch {
+    // Ignore storage clear errors.
   } finally {
     bus.emit();
   }

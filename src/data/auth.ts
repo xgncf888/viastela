@@ -17,7 +17,7 @@ import { clearLocalDb } from './local-db';
 import { localStore } from './local-store';
 import { currentOrigin, oauthRedirectTo, type OAuthProvider } from './oauth';
 import { clearQuoteCache } from './quoteCache';
-import { clearRecordOutbox } from './record-outbox';
+import { clearAllRecordOutboxes, clearRecordOutbox } from './record-outbox';
 import { clearServiceWorkerRuntimeCache } from './runtime-cache';
 import { isAnyStudioOutboxKey, SIGN_OUT_CLEARED_KEYS } from './studio-storage-keys';
 
@@ -478,8 +478,8 @@ export async function leaveDeviceSession(
         await clearQuoteCache(userId);
         await clearRecordOutbox(userId);
       } else {
+        // No user id (e.g. an expired session): no outbox is deleted; another account cannot read this one's key.
         await clearQuoteCache();
-        await clearRecordOutbox();
       }
     }
   } finally {
@@ -502,6 +502,7 @@ export async function clearLocalModeData(): Promise<void> {
   await clearLocalDb();
   await Promise.all([...signOutCleanups].map((fn) => fn(null)));
   // The cleanups above leave every outbox alone with no user id; this dev-only wipe is the one place that drops them all.
+  await clearAllRecordOutboxes();
   try {
     const store = await localStore();
     for (const key of await store.getAllKeys()) if (isAnyStudioOutboxKey(key)) await store.removeItem(key);

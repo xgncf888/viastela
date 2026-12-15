@@ -82,7 +82,8 @@ export async function settleAll(parts: readonly Promise<unknown>[]): Promise<voi
  * Unsynced record changes, each counted once by op key. A change can be in both places at the same time (a
  * failed save is queued in the outbox before its UI save finishes; a retry of a queued row is on the wire
  * while the row is still queued), and adding the two counts would show it twice. A queue that cannot be read
- * adds 1 (never 0); it cannot be matched to a save, so it is not de-duplicated.
+ * adds 1 (never 0); it cannot be matched to a save, so it is not de-duplicated. With no user id (expired
+ * session) the outbox part is 0, because that sign-out deletes no outbox; saves still on the wire count.
  */
 export async function countRecordPending(userId: string | null): Promise<number> {
   // UI saves first, then the outbox: a save moves to the outbox before it leaves the UI set, so reading in
@@ -111,7 +112,8 @@ export function ensureRecordSignOutRegistered(): void {
     },
     discard: async (userId) => {
       abortUiSaves();
-      await (userId ? clearRecordOutbox(userId) : clearRecordOutbox());
+      // No user id (expired session): the saves are aborted, but no outbox is deleted.
+      if (userId) await clearRecordOutbox(userId);
     },
     subscribe: (listener) => {
       const offOutbox = subscribeRecordOutbox(listener);

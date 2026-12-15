@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { recordOpKey } from '@/core/record-outbox';
 
 import { accountWriteSignal, closeAccountWrites, reopenAccountWrites } from './account-writes';
-import { leaveDeviceSession } from './auth';
+import { clearLocalModeData, leaveDeviceSession } from './auth';
 import { createMemoryLocalStore, localStore, setLocalStoreForTests } from './local-store';
 import {
   clearRecordOutbox,
@@ -277,8 +277,8 @@ describe('leaving with a UI save still on the wire (B1): counted, never silently
     });
     const authSignOut = jest.fn(async () => undefined);
 
-    // With no user id nothing can be pushed, but the save on the wire still counts: sign-out does not proceed or abort it.
-    await expect(leaveDeviceSession(null, authSignOut)).resolves.toEqual({ status: 'blocked', pending: 2 });
+    // With no user id nothing can be pushed and no outbox counts, but the save on the wire still does: sign-out does not proceed or abort it.
+    await expect(leaveDeviceSession(null, authSignOut)).resolves.toEqual({ status: 'blocked', pending: 1 });
     expect(authSignOut).not.toHaveBeenCalled();
     expect(signals[0].aborted).toBe(false);
     expect(accountWriteSignal().aborted).toBe(false);
@@ -292,10 +292,51 @@ describe('leaving with a UI save still on the wire (B1): counted, never silently
     await expect(outboxCount(user)).resolves.toBe(1);
     await expect(outboxCount(other)).resolves.toBe(1);
 
-    // Still no user id: the queued change keeps blocking sign-out, and nothing is deleted.
-    await expect(leaveDeviceSession(null, authSignOut)).resolves.toEqual({ status: 'blocked', pending: 2 });
-    expect(authSignOut).not.toHaveBeenCalled();
+    // Still no user id: the queued changes are not counted (nothing is deleted), so sign-out goes ahead and keeps every queue.
+    await expect(leaveDeviceSession(null, authSignOut)).resolves.toEqual({ status: 'signed-out' });
+    expect(authSignOut).toHaveBeenCalledTimes(1);
     expect((await store.getAllKeys()).filter((key) => key.startsWith('viastela.record-outbox')).sort()).toEqual(outboxKeys);
+  });
+
+  it('no session id: 「仍然退出」 aborts the saves but deletes no record outbox; with a user id only that account\'s goes', async () => {
+    const other = 'user-b';
+    await saveOutboxWeight(user, { id: 'w-a', weightKg: 70, ...day });
+    await saveOutboxTrainingSet(other, { id: 't-b', exercise: '深蹲', reps: 8, weightKg: 40, bandLevel: null, ...day });
+    const signals: AbortSignal[] = [];
+    const wire = gateOf();
+    void uiSave('w-discard-null', async (signal) => {
+      signals.push(signal);
+      await Promise.race([wire.promise, new Promise((_r, reject) => signal.addEventListener('abort', () => reject(new Error('AbortError'))))]);
+    });
+    const store = await localStore();
+    const outboxKeys = async () => (await store.getAllKeys()).filter((key) => key.startsWith('viastela.record-outbox')).sort();
+
+    await expect(leaveDeviceSession(null, async () => undefined, { discardPending: true })).resolves.toEqual({ status: 'signed-out' });
+    expect(signals[0].aborted).toBe(true);
+    expect(await outboxKeys()).toEqual([recordOutboxKey(user), recordOutboxKey(other)].sort());
+    await expect(outboxCount(user)).resolves.toBe(1);
+    await expect(outboxCount(other)).resolves.toBe(1);
+
+    // A normal sign-out of user-a (discard or not) drops only user-a's queue.
+    await expect(leaveDeviceSession(user, async () => undefined, { discardPending: true })).resolves.toEqual({ status: 'signed-out' });
+    expect(await outboxKeys()).toEqual([recordOutboxKey(other)]);
+  });
+
+  it('no session id with only a queue (no save on the wire): N is 0, sign-out goes ahead, no outbox is deleted', async () => {
+    await saveOutboxWeight(user, { id: 'w-a', weightKg: 70, ...day });
+    await saveOutboxWeight('user-b', { id: 'w-b', weightKg: 60, ...day });
+    await expect(countRecordPending(null)).resolves.toBe(0);
+    await expect(leaveDeviceSession(null, async () => undefined)).resolves.toEqual({ status: 'signed-out' });
+    await expect(outboxCount(user)).resolves.toBe(1);
+    await expect(outboxCount('user-b')).resolves.toBe(1);
+  });
+
+  it('clearAllRecordOutboxes (clearLocalModeData, dev-only) is the one wipe of every account\'s outbox', async () => {
+    await saveOutboxWeight(user, { id: 'w-a', weightKg: 70, ...day });
+    await saveOutboxWeight('user-b', { id: 'w-b', weightKg: 60, ...day });
+    await clearLocalModeData();
+    const store = await localStore();
+    expect((await store.getAllKeys()).filter((key) => key.startsWith('viastela.record-outbox'))).toEqual([]);
   });
 });
 
@@ -356,7 +397,7 @@ describe('N counts each change once (outbox + UI saves, by op id)', () => {
     wire.open();
   });
 
-  it('(c) a storage that throws counts 1, for one user and for the whole device', async () => {
+  it('(c) a storage that throws counts 1 for a user; with no user id nothing is read, so 0', async () => {
     const store = createMemoryLocalStore();
     setLocalStoreForTests({
       ...store,
@@ -368,7 +409,7 @@ describe('N counts each change once (outbox + UI saves, by op id)', () => {
       },
     });
     await expect(countRecordPending(user)).resolves.toBe(1);
-    await expect(countRecordPending(null)).resolves.toBe(1);
+    await expect(countRecordPending(null)).resolves.toBe(0);
   });
 
   it.each(['{}', 'null', '[]', '123', '"x"', '{"weights":{}}'])('(d) valid JSON %s that is not a queue counts 1', async (raw) => {
@@ -376,7 +417,8 @@ describe('N counts each change once (outbox + UI saves, by op id)', () => {
     setLocalStoreForTests(store);
     await store.setItem(`viastela.record-outbox.v1.${user}`, raw);
     await expect(countRecordPending(user)).resolves.toBe(1);
-    await expect(countRecordPending(null)).resolves.toBe(1);
+    // No user id: sign-out deletes no outbox, so an unreadable one is not counted either.
+    await expect(countRecordPending(null)).resolves.toBe(0);
   });
 
   it('through sign-out: a save that failed (queued, still tracked) blocks with N = 1, not 2', async () => {

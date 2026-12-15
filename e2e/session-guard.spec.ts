@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 
-import { authSession, installApi } from './session';
+import { authSession, installApi, userId } from './session';
 import { recordButton, waitForTodayLoaded } from './selectors';
 
 test.describe.configure({ timeout: 60_000 });
@@ -139,3 +139,66 @@ test('after 重新登录, a token refresh of the old session keeps /login and do
   await expect.poll(() => writes.length).toBe(1);
   await expect(page.getByText('未保存 ·', { exact: true })).toHaveCount(0);
 });
+
+test('expired session, two accounts with record outboxes: sign-out keeps both and shows no unsynced dialog; A signing back in pushes and empties A\'s only', async ({ page }) => {
+  const writes: string[] = [];
+  const keyA = 'viastela.record-outbox.v1.' + userId;
+  const keyB = 'viastela.record-outbox.v1.22222222-2222-4222-8222-222222222222';
+  const row = (id: string, weightKg: number) => ({ id, weightKg, recordedAt: '2026-12-06T08:00:00.000Z', tz: 'Asia/Singapore', localDay: '2026-12-06', updatedAt: '2026-12-06T08:00:00.000Z' });
+  const queueA = JSON.stringify({ weights: [row('w-a-unsynced', 71.1)], trainingSets: [], studyRecords: [] });
+  const queueB = JSON.stringify({ weights: [row('w-b-unsynced', 62.2)], trainingSets: [], studyRecords: [] });
+  await page.addInitScript((stored) => {
+    if (sessionStorage.getItem('e2e-seeded') === '1') return;
+    sessionStorage.setItem('e2e-seeded', '1');
+    localStorage.setItem('sb-127-auth-token', JSON.stringify(stored));
+  }, authSession());
+  await installApi(page, {
+    weights: [],
+    onWrite: async (route: Route) => {
+      writes.push(route.request().postData() ?? '');
+      await route.fulfill({ status: 201, headers: json, body: '[]' });
+    },
+  });
+  await page.route('**/auth/v1/logout**', async (route) => {
+    await route.fulfill({ status: 204, body: '' });
+  });
+  await page.route('**/auth/v1/otp**', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await page.route('**/auth/v1/verify**', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(authSession()) });
+  });
+
+  await page.goto('/');
+  await waitForTodayLoaded(page);
+  // Both queues exist on the device (made after the page is up, so no sync has read them), then the session is gone.
+  await page.evaluate(({ a, b, qa, qb }) => {
+    localStorage.setItem(a, qa);
+    localStorage.setItem(b, qb);
+    localStorage.removeItem('sb-127-auth-token');
+  }, { a: keyA, b: keyB, qa: queueA, qb: queueB });
+
+  await page.getByRole('button', { name: '我的' }).click();
+  await page.getByRole('button', { name: '退出登录' }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole('heading', { name: /条没同步/ })).toHaveCount(0);
+  expect(await page.evaluate((k) => localStorage.getItem(k), keyA)).toBe(queueA);
+  expect(await page.evaluate((k) => localStorage.getItem(k), keyB)).toBe(queueB);
+  expect(writes).toEqual([]);
+
+  // A signs back in: A's queue is A's again; the pre-sign-out push sends it and only it, and empties it.
+  await page.getByRole('textbox', { name: '邮箱' }).fill('yifeng@example.com');
+  await page.getByRole('button', { name: '发送验证码' }).click();
+  await page.getByRole('textbox', { name: '验证码', exact: true }).fill('123456');
+  await waitForTodayLoaded(page);
+  expect(writes).toEqual([]);
+  await page.getByRole('button', { name: '我的' }).click();
+  await page.getByRole('button', { name: '退出登录' }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toContain('71.1');
+  expect(writes.join('\n')).not.toContain('62.2');
+  expect(await page.evaluate((k) => localStorage.getItem(k), keyA)).toBeNull();
+  expect(await page.evaluate((k) => localStorage.getItem(k), keyB)).toBe(queueB);
+});
+
