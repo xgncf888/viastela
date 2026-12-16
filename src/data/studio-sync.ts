@@ -30,6 +30,7 @@ import {
   type StudioLedgerSettingsPayload,
   type StudioOutboxOp,
 } from '@/core/studio-outbox';
+import { KEEP_LATEST } from '@/core/studio-merge';
 import type { MasteryGoal, TimeBlockCategory, TimeBlockItem } from '@/core/time-block-tracker';
 
 import { accountWriteSignal, accountWritesClosed, anySignal, withAbortSignal } from './account-writes';
@@ -693,7 +694,7 @@ async function executeSingleOutboxOp(userId: string, op: StudioOutboxOp, signal:
               couple_profile: settings.coupleProfile as unknown as Json,
               quick_presets: settings.quickPresets as unknown as Json,
               account_initial_balances: settings.accountInitialBalances as unknown as Json,
-              chat_messages: settings.chatMessages.slice(-60) as unknown as Json,
+              chat_messages: settings.chatMessages.slice(-KEEP_LATEST) as unknown as Json,
               pledge_vault: settings.pledgeVault as unknown as Json,
               sanctuary_stage: settings.sanctuaryStage as unknown as Json,
               time_capsules: settings.timeCapsules as unknown as Json,

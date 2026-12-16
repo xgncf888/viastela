@@ -379,10 +379,12 @@ export function addLedgerTransaction(input: {
     ...cur,
     transactions: [added, ...cur.transactions],
   };
-  bookkeepingStore.write(next);
+  // Same trim as writeBookkeepingState, without queueing a settings upload (a ledger edit never uploaded settings).
+  // Return and broadcast what was stored: old data with more than KEEP_LATEST chats is trimmed by this write.
+  const written = bookkeepingStore.write(keepLatestOnWrite(next));
   enqueueStudioMutation({ kind: 'upsert_tx', tx: added });
-  broadcastStateToPartner(next);
-  return { state: next, added };
+  broadcastStateToPartner(written);
+  return { state: written, added };
 }
 
 export function updateLedgerTransaction(
@@ -416,10 +418,12 @@ export function updateLedgerTransaction(
     ...cur,
     transactions: nextTx,
   };
-  bookkeepingStore.write(next);
+  // Same trim as writeBookkeepingState, without queueing a settings upload (a ledger edit never uploaded settings).
+  // Return and broadcast what was stored: old data with more than KEEP_LATEST chats is trimmed by this write.
+  const written = bookkeepingStore.write(keepLatestOnWrite(next));
   if (updatedItem) enqueueStudioMutation({ kind: 'upsert_tx', tx: updatedItem });
-  broadcastStateToPartner(next);
-  return next;
+  broadcastStateToPartner(written);
+  return written;
 }
 
 export function removeLedgerTransaction(id: string): BookkeepingState {
@@ -428,7 +432,9 @@ export function removeLedgerTransaction(id: string): BookkeepingState {
     ...cur,
     transactions: cur.transactions.filter((tx) => tx.id !== id),
   };
-  const written = bookkeepingStore.write(next);
+  // Same trim as writeBookkeepingState, without queueing a settings upload (a ledger edit never uploaded settings).
+  // Return what was stored: old data with more than KEEP_LATEST chats is trimmed by this write.
+  const written = bookkeepingStore.write(keepLatestOnWrite(next));
   enqueueStudioMutation({ kind: 'delete_tx', id });
   return written;
 }
