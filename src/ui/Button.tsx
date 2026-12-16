@@ -140,11 +140,13 @@ export function Button({
             : hot
               ? theme.color.accentHover
               : theme.color.accent
-          : hot || down
-            ? variant === 'ghost' && tone === 'danger' && !down
-              ? theme.color.dangerSoft
-              : theme.color.fill
-            : 'transparent';
+          : down
+            ? theme.color.pressed
+            : hot
+              ? variant === 'ghost' && tone === 'danger'
+                ? theme.color.dangerSoft
+                : theme.color.fill
+              : 'transparent';
         const motion = solid
           ? solidPressStyle(down, disabled, reducedMotion, theme.press, Platform.OS === 'web')
           : {
