@@ -27,7 +27,6 @@ import { Banner } from '@/ui/Banner';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { Content } from '@/ui/Content';
-import { crayonboxUri, CRAYON_TODAY_EMPTY } from '@/ui/crayonbox';
 import { EmptyState } from '@/ui/EmptyState';
 import { Divider, Row, ScreenHeader, Stack } from '@/ui/layout';
 import { LoadingRegion } from '@/ui/LoadingRegion';
@@ -104,7 +103,7 @@ export function TodayScreen() {
   const last = latestRecord(records);
   const trainingToday = trainingSetsOnDay(countedTraining, accounting);
   const studyToday = studyRecordsOnDay(countedStudy, accounting);
-  const readout = todayReadout(ready, today.length, last !== null);
+  const readout = todayReadout(ready, today.length);
   const trainingTitle = beforeSwitch
     ? t(`${formatMonthDay(accounting)}的训练`, `${formatMonthDay(accounting)} workout`)
     : t('今天的训练', "Today's workout");
@@ -200,26 +199,23 @@ export function TodayScreen() {
                     ) : null}
                   </Row>
                   <Divider />
-                  {readout.firstRecord ? (
-                    <EmptyState
-                      title={readout.firstRecord}
-                      description={t('记下体重后，这里会显示近 7 日均重。', 'After you log a weight, the 7-day average shows here.')}
-                      action={<Button label={t('记录', 'Log')} variant="secondary" onPress={() => openRecordSheet()} />}
-                    />
-                  ) : null}
-                  {today.length === 0 && last ? (
-                    <EmptyState
-                      title={t('今天还没有记录', 'Nothing logged today')}
-                      description={t('再记会带上上次的体重，点保存后才会写入。', 'Log again starts from your last weight. Nothing is saved until you tap Save.')}
-                      illustration={{ uri: crayonboxUri(CRAYON_TODAY_EMPTY) }}
-                      action={
-                        <Button
-                          label={t(`再记 ${formatKg(last.weightKg)} kg`, `Repeat ${formatKg(last.weightKg)} kg`)}
-                          variant="secondary"
-                          onPress={() => openRecordSheet(last.weightKg)}
-                        />
-                      }
-                    />
+                  {readout.emptyTitle ? (
+                    <View testID="empty-today">
+                      <EmptyState
+                        title={readout.emptyTitle}
+                        action={
+                          last ? (
+                            <Button
+                              label={t(`再记 ${formatKg(last.weightKg)} kg`, `Repeat ${formatKg(last.weightKg)} kg`)}
+                              variant="secondary"
+                              onPress={() => openRecordSheet(last.weightKg)}
+                            />
+                          ) : (
+                            <Button label={t('记一笔', 'Log')} variant="secondary" onPress={() => openRecordSheet()} />
+                          )
+                        }
+                      />
+                    </View>
                   ) : null}
                   {visibleToday.map((record, index) => {
                     const failed = failedIds.has(record.id);

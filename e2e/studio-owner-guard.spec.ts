@@ -6,13 +6,17 @@
  * card. A quarantine copy that cannot be made shows Studio's error state with 「重试」 and changes nothing. Local mode
  * records owner = local; an account's data found there (session expired) is held: untouched, never shown. Made-up data only.
  */
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect as baseExpect, test, type Page, type Route } from '@playwright/test';
 
 import { authSession } from './session';
 
 test.describe.configure({ timeout: 90_000 });
+// Waits for the app to get somewhere (a first page load, the chunk after its release) get the action timeout, not the
+// default 5 s: on a busy machine a first load alone can take longer. What each assertion requires is unchanged.
+const WAIT_MS = 15_000;
+const expect = baseExpect.configure({ timeout: WAIT_MS });
 // The service worker would answer the chunk request itself and page.route would never see it.
-test.use({ actionTimeout: 15_000, serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
+test.use({ actionTimeout: WAIT_MS, serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
 
 const SHOTS = process.env.OWNER_GUARD_SHOTS_DIR;
 const cors = {
@@ -182,9 +186,9 @@ async function orphans(page: Page): Promise<Record<string, string>> {
   }, ORPHAN_PREFIX);
 }
 
-async function ownerIs(page: Page, id: string): Promise<void> {
+async function ownerIs(page: Page, id: string, timeout = WAIT_MS): Promise<void> {
   // A dev-server page may still be navigating (first bundle load); read again on the next poll.
-  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), OWNER_KEY).catch(() => null)).toBe(id);
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), OWNER_KEY).catch(() => null), { timeout }).toBe(id);
 }
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -204,15 +208,28 @@ function expectSameHeader(before: { title: Box; description: Box }, after: { tit
   }
 }
 
-/** From the first frame: when each text first appears (ms since navigation). */
+/**
+ * From the first frame: when each text first appears on the page (ms since navigation, rendered text only). Checked
+ * when the DOM changes (the commit that renders it) and on every animation frame; the earlier time wins. Sampling
+ * frames alone adds each text's wait for its next frame, which a busy machine stretches unevenly (a late first frame
+ * for the header made the gap read under 200 ms on a green build), so the difference measured the machine, not the app.
+ */
 async function timeFirstSeen(page: Page, texts: string[]): Promise<void> {
   await page.addInitScript((needles) => {
     const w = window as unknown as { __firstSeen?: Record<string, number> };
-    w.__firstSeen = {};
-    const frame = () => {
+    const seen: Record<string, number> = {};
+    w.__firstSeen = seen;
+    const record = (): boolean => {
       const body = document.body ? document.body.innerText || '' : '';
-      for (const needle of needles) if (w.__firstSeen && w.__firstSeen[needle] === undefined && body.includes(needle)) w.__firstSeen[needle] = performance.now();
-      requestAnimationFrame(frame);
+      for (const needle of needles) if (seen[needle] === undefined && body.includes(needle)) seen[needle] = performance.now();
+      return needles.every((needle) => seen[needle] !== undefined);
+    };
+    const observer = new MutationObserver(() => {
+      if (record()) observer.disconnect();
+    });
+    observer.observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
+    const frame = () => {
+      if (!record()) requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
   }, texts);
@@ -220,6 +237,21 @@ async function timeFirstSeen(page: Page, texts: string[]): Promise<void> {
 
 async function firstSeen(page: Page): Promise<Record<string, number>> {
   return page.evaluate(() => (window as unknown as { __firstSeen?: Record<string, number> }).__firstSeen ?? {});
+}
+
+/**
+ * The first-seen times once the per-frame sampler has recorded every one of the texts. A text Playwright already sees
+ * in the DOM is only sampled on the next animation frame, which a busy machine can delay past the read: reading at
+ * once then gets no time for it (NaN in the comparison). A recorded time never changes afterwards.
+ */
+async function settledFirstSeen(page: Page, texts: string[]): Promise<Record<string, number>> {
+  await expect
+    .poll(async () => {
+      const seen = await firstSeen(page);
+      return texts.filter((text) => typeof seen[text] !== 'number');
+    }, { message: 'texts the page never showed (no first-seen time; a timing check needs both)' })
+    .toEqual([]);
+  return firstSeen(page);
 }
 
 /** Makes the quarantine copy fail (a full disk) while sessionStorage 'fail-orphan-copy' is '1'. */
@@ -332,7 +364,7 @@ test('Studio waits for the owner check from the first frame: header and loading 
   // The header is complete at once (title and description); the loading card follows only after 300 ms.
   await expect(page.getByText(LEDGER_DESCRIPTION, { exact: true })).toBeVisible();
   await expect(page.getByText(LOADING)).toBeVisible();
-  const seen = await firstSeen(page);
+  const seen = await settledFirstSeen(page, [LEDGER_TITLE, LOADING]);
   expect(seen[LOADING] - seen[LEDGER_TITLE]).toBeGreaterThanOrEqual(200);
   // Still held a while later: still only the loading card.
   await page.waitForTimeout(800);
@@ -375,8 +407,8 @@ test('the Studio chunk download waits the same way: full header at once (with th
   await expect(page.getByRole('heading', { name: STUDY_TITLE })).toBeVisible();
   await expect(page.getByText(STUDY_DESCRIPTION, { exact: true })).toBeVisible();
   await expect(page.getByText(LOADING)).toBeVisible();
-  const seen = await firstSeen(page);
-  // The card's 300 ms runs from its mount, a frame or two before the header text is painted (sampled per frame).
+  const seen = await settledFirstSeen(page, [STUDY_TITLE, LOADING]);
+  // The card's 300 ms runs from its mount, in (or after) the commit that renders the header.
   expect(seen[LOADING] - seen[STUDY_TITLE]).toBeGreaterThanOrEqual(200);
   const before = await headerBoxes(page, STUDY_TITLE, STUDY_DESCRIPTION);
   for (const release of state.held.splice(0)) release();
@@ -437,13 +469,14 @@ test.describe('local mode (dev build, no session)', () => {
     await page.getByRole('button', { name: '先不登录，直接用' }).click();
     await expect(page.getByRole('alert', { name: '数据只存在这台设备上' })).toBeVisible();
     await page.goto('/ledger');
-    await ownerIs(page, LOCAL_OWNER);
+    // The dev build's first bundle load: as slow as the held-copy wait below on a busy machine.
+    await ownerIs(page, LOCAL_OWNER, 30_000);
     await page.evaluate(
       ({ key, raw }) => localStorage.setItem(key, raw),
       { key: LEDGER_KEY, raw: ledgerRaw('本地模式账单') },
     );
     await page.reload();
-    await expect(page.getByText('本地模式账单').first()).toBeVisible();
+    await expect(page.getByText('本地模式账单').first()).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText(LOADING)).toHaveCount(0);
     expect(Object.keys(await orphans(page))).toEqual([]);
     expect(await page.evaluate((key) => localStorage.getItem(key), OWNER_KEY)).toBe(LOCAL_OWNER);
