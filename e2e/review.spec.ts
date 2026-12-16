@@ -18,6 +18,15 @@ import { accountingDay, installApi, signIn, weightRow, type WeightRow } from './
 test.use({ timezoneId: 'UTC' });
 test.describe.configure({ timeout: 60_000 });
 
+/**
+ * The trend card title in the language the page is showing: 「近 28 天走势」, or "Last 28 days" in English.
+ * Read from the stored locale, so a test that switches language waits for the title that language shows.
+ */
+async function trendTitle(page: Page): Promise<string> {
+  const locale = await page.evaluate(() => window.localStorage.getItem('viastela.locale.v1'));
+  return locale === 'en' ? 'Last 28 days' : '近 28 天走势';
+}
+
 const cors = {
   'access-control-allow-origin': '*',
   'access-control-allow-headers': '*',
@@ -337,7 +346,7 @@ test.describe('review page', () => {
           window.dispatchEvent(new PopStateEvent('popstate'));
         });
       await openReview();
-      await expect(page.getByText('近 28 天走势')).toBeVisible();
+      await expect(page.getByText(await trendTitle(page), { exact: true })).toBeVisible();
       if (view === 'timeline') {
         await chip(page, 'Timeline' as '时间线').click();
         await expect(page.getByText('回顾页的日志')).toBeVisible();
@@ -381,7 +390,7 @@ test.describe('review page', () => {
         window.dispatchEvent(new PopStateEvent('popstate'));
       });
     await openReview();
-    await expect(page.getByText('近 28 天走势')).toBeVisible();
+    await expect(page.getByText(await trendTitle(page), { exact: true })).toBeVisible();
     await page.route(/\/rest\/v1\/weight_records/, (route) =>
       route.request().method() === 'GET' ? route.fulfill({ status: 500, headers: cors, body: '{}' }) : route.fallback(),
     );
