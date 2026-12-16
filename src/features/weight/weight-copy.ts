@@ -4,6 +4,10 @@ import { earliestPerDay, formatKg, recordsOnDay, sevenDayAverageView, type Weigh
 
 export const LOADING_TEXT = '读取中';
 export const TODAY_EMPTY_TITLE = '今天还没有记录';
+/** The accounting day on 今日 is an earlier date (before the 04:00 day switch), so 「今天」 would be wrong. */
+export const PAST_DAY_EMPTY_TITLE = '这天没有记录';
+/** 今日 has a training or study record today but no weight: one grey line in the weight area, not the page empty state. */
+export const TODAY_NO_WEIGHT_TEXT = '今天还没有记体重';
 
 export type AverageCaption = {
   headline: string;
@@ -33,10 +37,39 @@ export function weightColumnPhase(input: {
 export function todayReadout(
   ready: boolean,
   todayCount: number,
+  pastDay = false,
 ): { loading: string | null; emptyTitle: string | null } {
   if (!ready) return { loading: tr(LOADING_TEXT, 'Loading'), emptyTitle: null };
-  if (todayCount === 0) return { loading: null, emptyTitle: tr(TODAY_EMPTY_TITLE, 'Nothing logged today') };
+  if (todayCount === 0) {
+    return {
+      loading: null,
+      emptyTitle: pastDay
+        ? tr(PAST_DAY_EMPTY_TITLE, 'Nothing logged this day')
+        : tr(TODAY_EMPTY_TITLE, 'Nothing logged today'),
+    };
+  }
   return { loading: null, emptyTitle: null };
+}
+
+export type TodayEmptyView = 'none' | 'page-empty' | 'weight-missing';
+
+/**
+ * The page empty state (「今天还没有记录」) only when weight, training and study are all empty today.
+ * When training or study has a record today but weight does not, the weight area shows one grey line instead.
+ * While training or study is still loading, or failed to load, nothing is decided yet: no empty state, no line.
+ */
+export function todayEmptyView(input: {
+  ready: boolean;
+  weightTodayCount: number;
+  othersReady: boolean;
+  othersFailed: boolean;
+  trainingTodayCount: number;
+  studyTodayCount: number;
+}): TodayEmptyView {
+  if (!input.ready || input.weightTodayCount > 0) return 'none';
+  if (input.trainingTodayCount > 0 || input.studyTodayCount > 0) return 'weight-missing';
+  if (!input.othersReady || input.othersFailed) return 'none';
+  return 'page-empty';
 }
 
 export function recordedDaysInWeek(records: readonly WeightRecord[], endDay: string): number {
