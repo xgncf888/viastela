@@ -8,7 +8,7 @@ import { useLayoutClass, useShellInset } from '@/ui/chrome';
 import { useOptionalStudy } from '@/features/study/StudyProvider';
 import { useOptionalTraining } from '@/features/training/TrainingProvider';
 import { AverageHeadline } from '@/features/weight/WeightSummary';
-import { excludePending, LOADING_TEXT, weighInLabel } from '@/features/weight/weight-copy';
+import { excludePending, loadingText, weighInLabel } from '@/features/weight/weight-copy';
 import { useWeight } from '@/features/weight/WeightProvider';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
@@ -19,6 +19,7 @@ import { Callout, Columns, Divider, Row, ScreenHeader, Stack } from '@/ui/layout
 import { LineChart } from '@/ui/LineChart';
 import { Screen } from '@/ui/Screen';
 import { Text } from '@/ui/Text';
+import { useI18n } from '@/ui/use-i18n';
 import { theme } from '@/ui/theme';
 import { StudioLoadingFallback, StudioSectionToggle } from '@/ui/WorkbenchPills';
 
@@ -41,6 +42,8 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
   const study = useOptionalStudy();
   const inset = useShellInset();
   const layout = useLayoutClass();
+  // Subscribe so loadingText() re-renders when the language changes.
+  useI18n();
   const [now, setNow] = useState(() => new Date());
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [studioExpanded, setStudioExpanded] = useState(false);
@@ -127,7 +130,7 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
                     <Text variant="caption">{`${startLabel} — ${endLabel}`}</Text>
                   </Row>
                   <Divider />
-                  {!ready ? (review ? review.loading : <Text variant="muted">{LOADING_TEXT}</Text>) : null}
+                  {!ready ? (review ? review.loading : <Text variant="muted">{loadingText()}</Text>) : null}
                   {ready && series.points.length === 0 && !review ? (
                     <EmptyState
                       title="还没有体重"

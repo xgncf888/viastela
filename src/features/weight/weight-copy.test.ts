@@ -1,4 +1,6 @@
-import { describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it } from '@jest/globals';
+
+import { getAppLocale, setAppLocale } from '@/core/i18n';
 
 import type { WeightRecord } from '@/core/weight-stats';
 import {
@@ -6,6 +8,7 @@ import {
   TODAY_EMPTY_TITLE,
   averageCaption,
   excludePending,
+  loadingText,
   labelsForDay,
   todayReadout,
   weightColumnPhase,
@@ -85,5 +88,38 @@ describe('seven day headline', () => {
     const withoutToday = excludePending(records, new Set(['d', 'e']));
     expect(averageCaption(withoutToday, '2026-10-27').headline).toBe('数据不足');
     expect(averageCaption(records, '2026-10-27').headline).toBe('70.0');
+  });
+});
+
+describe('average caption status and loading text follow the language', () => {
+  const twoDays = [record('a', '2026-10-26', 70.2, 8), record('b', '2026-10-27', 70.4, 8)];
+  const fourDays = [
+    record('a', '2026-10-24', 70, 8),
+    record('b', '2026-10-25', 70, 8),
+    record('c', '2026-10-26', 70, 8),
+    record('d', '2026-10-27', 70, 8),
+  ];
+  const before = getAppLocale();
+  afterEach(() => setAppLocale(before));
+
+  it('marks 数据不足 / Not enough data as insufficient in zh and en', () => {
+    setAppLocale('zh');
+    expect(averageCaption(twoDays, '2026-10-27')).toMatchObject({ status: 'insufficient', headline: '数据不足' });
+    setAppLocale('en');
+    expect(averageCaption(twoDays, '2026-10-27')).toMatchObject({ status: 'insufficient', headline: 'Not enough data' });
+  });
+
+  it('marks a shown average as value in zh and en', () => {
+    setAppLocale('zh');
+    expect(averageCaption(fourDays, '2026-10-27')).toMatchObject({ status: 'value', headline: '70.0' });
+    setAppLocale('en');
+    expect(averageCaption(fourDays, '2026-10-27')).toMatchObject({ status: 'value', headline: '70.0' });
+  });
+
+  it('loadingText is 读取中 in zh and Loading in en', () => {
+    setAppLocale('zh');
+    expect(loadingText()).toBe('读取中');
+    setAppLocale('en');
+    expect(loadingText()).toBe('Loading');
   });
 });
