@@ -24,8 +24,6 @@ export const CRAYON_PORTRAITS = CRAYON_AVATAR_IDS.map((id) => ({
 
 export { DEFAULT_CRAYON_AVATAR, type CrayonPortraitId };
 
-export const CRAYON_TODAY_EMPTY = '01-inventor-boy.webp';
-
 export function crayonPortraitFile(id: CrayonPortraitId): string {
   return `${id}.webp`;
 }

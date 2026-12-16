@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 import { brand } from '../src/config/brand';
 import { authSession, installApi, signIn } from './session';
-import { closeRecordSheet, recordButton, recordSheetHeading, typeChip } from './selectors';
+import { closeRecordSheet, recordButton, recordSheetHeading, todayEmptyTitle, typeChip } from './selectors';
 
 test('fresh browser visiting / redirects to /login', async ({ page }) => {
   await page.goto('/');
@@ -111,7 +111,7 @@ test('an unknown path offers 回到今日 and opens Today', async ({ page }) => 
   await home.click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('button', { name: '回到今日' })).toHaveCount(0);
-  await expect(page.getByText('今天还没有记录', { exact: true })).toBeVisible();
+  await expect(todayEmptyTitle(page)).toBeVisible();
   await expect(page.getByRole('button', { name: '今日' })).toBeVisible();
 });
 
@@ -205,7 +205,7 @@ test('signed-in shell switches tabs and opens the record sheet', async ({ page }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   await expect(page.getByText('今日').first()).toBeVisible();
-  await expect(page.getByText('今天还没有记录', { exact: true })).toBeVisible();
+  await expect(todayEmptyTitle(page)).toBeVisible();
 
   await recordButton(page).click();
   await expect(recordSheetHeading(page)).toBeVisible();

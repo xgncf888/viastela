@@ -68,6 +68,8 @@ export type WeightRow = {
   tz: string;
   local_day: string;
   updated_at: string;
+  /** Set on a soft-deleted row. Only hidden when the request carries the liveRows() filter. */
+  deleted_at?: string | null;
 };
 
 export function weightRow(id: string, day: string, kilograms: number, hour = 8): WeightRow {
@@ -189,11 +191,14 @@ export async function installApi(
     if (url.includes('/rest/v1/weight_records')) {
       const single =
         (request.headers().accept ?? '').includes('vnd.pgrst.object') || url.includes('limit=1');
+      // Like the database: a read through liveRows() sends deleted_at=is.null and does not get soft-deleted rows.
+      const liveOnly = url.includes('deleted_at=is.null');
+      const readable = liveOnly ? options.weights.filter((row) => !row.deleted_at) : options.weights;
       const body = single
         ? JSON.stringify(
-            [...options.weights].sort((a, b) => b.recorded_at.localeCompare(a.recorded_at))[0] ?? null,
+            [...readable].sort((a, b) => b.recorded_at.localeCompare(a.recorded_at))[0] ?? null,
           )
-        : JSON.stringify(options.weights);
+        : JSON.stringify(readable);
       await route.fulfill({ status: 200, headers: cors, body });
       return;
     }
