@@ -19,7 +19,6 @@ import { Callout, Columns, Divider, Row, ScreenHeader, Stack } from '@/ui/layout
 import { LineChart } from '@/ui/LineChart';
 import { Screen } from '@/ui/Screen';
 import { Text } from '@/ui/Text';
-import { useI18n } from '@/ui/use-i18n';
 import { theme } from '@/ui/theme';
 import { StudioLoadingFallback, StudioSectionToggle } from '@/ui/WorkbenchPills';
 
@@ -42,8 +41,6 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
   const study = useOptionalStudy();
   const inset = useShellInset();
   const layout = useLayoutClass();
-  // Subscribe so loadingText() re-renders when the language changes.
-  useI18n();
   const [now, setNow] = useState(() => new Date());
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [studioExpanded, setStudioExpanded] = useState(false);

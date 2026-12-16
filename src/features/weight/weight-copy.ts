@@ -38,7 +38,7 @@ export function todayReadout(
   ready: boolean,
   todayCount: number,
 ): { loading: string | null; emptyTitle: string | null } {
-  if (!ready) return { loading: loadingText(), emptyTitle: null };
+  if (!ready) return { loading: tr(LOADING_TEXT, 'Loading'), emptyTitle: null };
   if (todayCount === 0) return { loading: null, emptyTitle: tr(TODAY_EMPTY_TITLE, 'Nothing logged today') };
   return { loading: null, emptyTitle: null };
 }
