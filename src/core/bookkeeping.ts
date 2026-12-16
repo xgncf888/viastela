@@ -214,6 +214,12 @@ export type BookkeepingState = {
   quickPresets?: QuickLedgerPreset[];
   ledgerBooks?: LedgerBook[];
   chatMessages?: CoupleChatMessage[];
+  /**
+   * How many older chat messages this device has cleared (only the latest KEEP_LATEST are kept). Local only: never
+   * synced. A number is the count; null means cleared, count unknown; missing means nothing recorded (data from before
+   * this field: unknown, not 0). See core/studio-merge.ts.
+   */
+  chatClearedCount?: number | null;
   /** User-configurable starting balances (底仓) per account */ 
   accountInitialBalances?: Partial<Record<LedgerAccountId, number>>;
 };
@@ -1186,64 +1192,6 @@ export function computeWealthGoalTrajectory(input: {
     alreadyReached,
     points,
     milestones,
-  };
-}
-
-export function mergePartnerBookkeepingState(
-  local: BookkeepingState,
-  incoming: Partial<BookkeepingState>,
-): { merged: BookkeepingState; addedTxCount: number; addedChatCount: number } {
-  const existingIds = new Set(local.transactions.map((t) => t.id));
-  const incomingTx = Array.isArray(incoming.transactions) ? incoming.transactions : [];
-  const newTx: LedgerTransaction[] = [];
-
-  for (const tx of incomingTx) {
-    if (!tx || typeof tx.id !== 'string' || existingIds.has(tx.id)) continue;
-    existingIds.add(tx.id);
-    newTx.push({
-      ...tx,
-      owner: tx.owner ?? 'partner',
-      ledgerId: tx.ledgerId ?? 'ledger-daily',
-    });
-  }
-
-  const combinedTx = [...newTx, ...local.transactions].sort((a, b) =>
-    b.createdAt.localeCompare(a.createdAt),
-  );
-
-  // Also non-destructively merge chat messages and custom ledgers
-  const localChats = local.chatMessages ?? [...DEFAULT_COUPLE_CHAT_MESSAGES];
-  const existingChatIds = new Set(localChats.map((m) => m.id));
-  const incomingChats = Array.isArray(incoming.chatMessages) ? incoming.chatMessages : [];
-  const newChats: CoupleChatMessage[] = [];
-  for (const msg of incomingChats) {
-    if (!msg || typeof msg.id !== 'string' || existingChatIds.has(msg.id)) continue;
-    existingChatIds.add(msg.id);
-    newChats.push(msg);
-  }
-  const combinedChats = [...localChats, ...newChats].sort((a, b) =>
-    a.createdAt.localeCompare(b.createdAt),
-  );
-
-  const localBooks = local.ledgerBooks ?? [...DEFAULT_LEDGER_BOOKS];
-  const existingBookIds = new Set(localBooks.map((b) => b.id));
-  const incomingBooks = Array.isArray(incoming.ledgerBooks) ? incoming.ledgerBooks : [];
-  const mergedBooks = [...localBooks];
-  for (const b of incomingBooks) {
-    if (!b || typeof b.id !== 'string' || existingBookIds.has(b.id)) continue;
-    existingBookIds.add(b.id);
-    mergedBooks.push(b);
-  }
-
-  return {
-    merged: {
-      ...local,
-      transactions: combinedTx,
-      chatMessages: combinedChats,
-      ledgerBooks: mergedBooks,
-    },
-    addedTxCount: newTx.length,
-    addedChatCount: newChats.length,
   };
 }
 
