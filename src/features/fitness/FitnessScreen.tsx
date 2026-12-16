@@ -4,6 +4,8 @@ import { computeLocalDay } from '@/core/local-day';
 import { trainingSetsOnDay } from '@/core/training';
 import { latestRecord } from '@/core/weight-stats';
 import { openRecordSheet } from '@/features/record/record-sheet-store';
+import { RecordEmpty } from '@/features/record/RecordEmpty';
+import { recordEmptyView } from '@/features/record/record-empty-view';
 import { useLayoutClass, useShellInset } from '@/ui/chrome';
 import { useTraining } from '@/features/training/TrainingProvider';
 import { excludePending } from '@/features/weight/weight-copy';
@@ -68,6 +70,17 @@ export function FitnessScreen() {
           todaySets={todaySets}
           allSets={countedSets}
           latestWeightKg={latestWeightRec?.weightKg ?? null}
+          emptySets={
+            <RecordEmpty
+              kind="training"
+              view={recordEmptyView({
+                ready: training.ready,
+                loadError: training.loadError,
+                totalCount: countedSets.length,
+                todayCount: todaySets.length,
+              })}
+            />
+          }
           onSaveSet={(input) => {
             void training.saveSet(input);
           }}

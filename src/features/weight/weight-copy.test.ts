@@ -2,8 +2,8 @@ import { describe, expect, it } from '@jest/globals';
 
 import type { WeightRecord } from '@/core/weight-stats';
 import {
-  FIRST_RECORD_TITLE,
   LOADING_TEXT,
+  TODAY_EMPTY_TITLE,
   averageCaption,
   excludePending,
   labelsForDay,
@@ -40,14 +40,20 @@ describe('today weight column', () => {
 });
 
 describe('today loading', () => {
-  it('shows only 读取中 while loading and never 先记第一笔', () => {
-    const view = todayReadout(false, 0, true);
-    const text = view.loading ?? view.firstRecord ?? '';
+  it('shows only 读取中 while loading and never the empty title', () => {
+    const view = todayReadout(false, 0);
+    const text = view.loading ?? view.emptyTitle ?? '';
     expect(text).toBe('读取中');
     expect(text).toBe(LOADING_TEXT);
-    expect(text).not.toContain(FIRST_RECORD_TITLE);
-    expect(text).not.toContain('先记第一笔');
-    expect(view.firstRecord).toBeNull();
+    expect(text).not.toContain(TODAY_EMPTY_TITLE);
+    expect(text).not.toContain('今天还没有记录');
+    expect(view.emptyTitle).toBeNull();
+  });
+
+  it('shows 今天还没有记录 only once ready and only when today has no record', () => {
+    expect(todayReadout(true, 0)).toEqual({ loading: null, emptyTitle: '今天还没有记录' });
+    expect(todayReadout(true, 0).emptyTitle).toBe(TODAY_EMPTY_TITLE);
+    expect(todayReadout(true, 1)).toEqual({ loading: null, emptyTitle: null });
   });
 });
 

@@ -4,6 +4,8 @@ import {
   parseStudyDraft,
   recentTopicNames,
   studyDaySummary,
+  studyDetail,
+  studyNoteLabel,
   studyRecordsOnDay,
   studySaveToast,
   type StudyRecord,
@@ -78,5 +80,17 @@ describe('study list', () => {
 
   it('names the saved topic and the accounting day', () => {
     expect(studySaveToast('AI Infra', 30, '2026-10-27')).toBe('已记入 10月27日 · AI Infra 30 分钟');
+  });
+});
+
+describe('study note display', () => {
+  it('shows the old stored 一键专注打卡 note as 专注打卡 and leaves every other note alone', () => {
+    expect(studyNoteLabel('一键专注打卡')).toBe('专注打卡');
+    expect(studyNoteLabel('1-Tap Focus Log')).toBe('专注打卡');
+    expect(studyNoteLabel('看完一篇笔记')).toBe('看完一篇笔记');
+    const base = record('a', '英语', 30, 8);
+    expect(studyDetail({ ...base, note: '一键专注打卡' })).toBe('30 分钟 · 专注打卡');
+    expect(studyDetail({ ...base, note: '看完一篇笔记' })).toBe('30 分钟 · 看完一篇笔记');
+    expect(studyDetail(base)).toBe('30 分钟');
   });
 });

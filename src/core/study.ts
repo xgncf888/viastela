@@ -98,7 +98,17 @@ export function studySaveToast(topic: string, minutes: number, localDay: string)
   return `已记入 ${formatMonthDay(localDay)} · ${topic} ${minutes} 分钟`;
 }
 
+/**
+ * Two older default notes are stored data (the one-tap focus buttons wrote them). The stored value stays as it is, no
+ * migration; only what the person reads is 「专注打卡」, for old and new rows alike.
+ */
+const LEGACY_FOCUS_NOTES: ReadonlySet<string> = new Set(['一键专注打卡', '1-Tap Focus Log']);
+
+export function studyNoteLabel(note: string): string {
+  return LEGACY_FOCUS_NOTES.has(note) ? tr('专注打卡', 'Focus log') : note;
+}
+
 export function studyDetail(record: Pick<StudyRecord, 'durationMinutes' | 'note'>): string {
   const minutes = tr(`${record.durationMinutes} 分钟`, `${record.durationMinutes} min`);
-  return record.note ? `${minutes} · ${record.note}` : minutes;
+  return record.note ? `${minutes} · ${studyNoteLabel(record.note)}` : minutes;
 }

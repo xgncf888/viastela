@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import {
@@ -114,8 +114,11 @@ export function FitnessStudioHub({
   latestWeightKg,
   onSaveSet,
   onDeleteSet,
+  emptySets,
 }: {
   localDay: string;
+  /** Shown in place of today's set list when it is empty. The caller decides loading, error and empty. */
+  emptySets?: ReactNode;
   todaySets: readonly TrainingSet[];
   allSets: readonly TrainingSet[];
   latestWeightKg: number | null;
@@ -717,9 +720,7 @@ export function FitnessStudioHub({
                   ))}
                 </Stack>
               ) : (
-                <Text variant="caption" tone="muted">
-                  {t('今日尚未记录训练组，点击上方分化训练卡片上的「＋ 直接打卡 1 组」即可快速开始！', 'No sets logged today yet. Click any exercise card above to start!')}
-                </Text>
+                emptySets ?? null
               )}
             </Stack>
           </Card>

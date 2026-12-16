@@ -3,7 +3,7 @@ import { lastNLocalDays } from '@/core/local-day';
 import { earliestPerDay, formatKg, recordsOnDay, sevenDayAverageView, type WeightRecord } from '@/core/weight-stats';
 
 export const LOADING_TEXT = '读取中';
-export const FIRST_RECORD_TITLE = '先记第一笔';
+export const TODAY_EMPTY_TITLE = '今天还没有记录';
 
 export type AverageCaption = {
   headline: string;
@@ -33,11 +33,10 @@ export function weightColumnPhase(input: {
 export function todayReadout(
   ready: boolean,
   todayCount: number,
-  hasHistory: boolean,
-): { loading: string | null; firstRecord: string | null } {
-  if (!ready) return { loading: tr(LOADING_TEXT, 'Loading'), firstRecord: null };
-  if (todayCount === 0 && !hasHistory) return { loading: null, firstRecord: tr(FIRST_RECORD_TITLE, 'Log your first weigh-in') };
-  return { loading: null, firstRecord: null };
+): { loading: string | null; emptyTitle: string | null } {
+  if (!ready) return { loading: tr(LOADING_TEXT, 'Loading'), emptyTitle: null };
+  if (todayCount === 0) return { loading: null, emptyTitle: tr(TODAY_EMPTY_TITLE, 'Nothing logged today') };
+  return { loading: null, emptyTitle: null };
 }
 
 export function recordedDaysInWeek(records: readonly WeightRecord[], endDay: string): number {
