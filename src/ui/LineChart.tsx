@@ -697,6 +697,32 @@ function Legend({ children, wrap = false }: { children: ReactNode; wrap?: boolea
   );
 }
 
+/**
+ * The trend legend key: an SVG line with the plot line's own dash, width and color, so the two cannot drift apart.
+ * Web draws a plain <svg> like the plot does; native draws through native-svg.
+ */
+function TrendLegendSwatch({ color }: { color: string }) {
+  const width = theme.space.md;
+  const height = theme.layout.stroke;
+  const line = {
+    x1: 0,
+    y1: height / 2,
+    x2: width,
+    y2: height / 2,
+    stroke: color,
+    strokeWidth: theme.layout.stroke,
+    strokeDasharray: TREND_DASH,
+  };
+  if (Platform.OS === 'web') {
+    return svg('svg', { width, height, accessibilityElementsHidden: true, 'aria-hidden': true }, svg('line', line));
+  }
+  return (
+    <Svg width={width} height={height}>
+      <Line {...line} />
+    </Svg>
+  );
+}
+
 function LegendSwatch({ dash, color }: { dash?: string; color: string }) {
   if (!dash) return <View style={[styles.dot, { backgroundColor: color }]} />;
   if (dash === '2 3') return <View style={[styles.swatch, styles.dotted, { borderColor: color }]} />;
@@ -791,7 +817,7 @@ function LegacyLineChart({
           <Text variant="caption">{rawLabel}</Text>
         </Row>
         <Row gap="xs">
-          <LegendSwatch dash={TREND_DASH} color={color.moss} />
+          <TrendLegendSwatch color={color.moss} />
           <Text variant="caption">{trendLabel}</Text>
         </Row>
       </Legend>
