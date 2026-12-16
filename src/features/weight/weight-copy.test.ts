@@ -1,12 +1,16 @@
-import { describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it } from '@jest/globals';
 
+import { setAppLocale } from '@/core/i18n';
 import type { WeightRecord } from '@/core/weight-stats';
 import {
   LOADING_TEXT,
+  PAST_DAY_EMPTY_TITLE,
   TODAY_EMPTY_TITLE,
   averageCaption,
   excludePending,
   labelsForDay,
+  todayEmptyView,
+  todayNoWeightText,
   todayReadout,
   weightColumnPhase,
 } from '@/features/weight/weight-copy';
@@ -85,5 +89,66 @@ describe('seven day headline', () => {
     const withoutToday = excludePending(records, new Set(['d', 'e']));
     expect(averageCaption(withoutToday, '2026-10-27').headline).toBe('数据不足');
     expect(averageCaption(records, '2026-10-27').headline).toBe('70.0');
+  });
+});
+
+describe('today empty title on a past accounting day', () => {
+  it('says 这天没有记录 when the accounting day is not today, and keeps 今天还没有记录 otherwise', () => {
+    expect(todayReadout(true, 0, true)).toEqual({ loading: null, emptyTitle: '这天没有记录' });
+    expect(todayReadout(true, 0, true).emptyTitle).toBe(PAST_DAY_EMPTY_TITLE);
+    expect(todayReadout(true, 0, false).emptyTitle).toBe(TODAY_EMPTY_TITLE);
+    expect(todayReadout(true, 1, true)).toEqual({ loading: null, emptyTitle: null });
+    expect(todayReadout(false, 0, true)).toEqual({ loading: '读取中', emptyTitle: null });
+  });
+});
+
+const emptyBase = {
+  ready: true,
+  weightTodayCount: 0,
+  othersReady: true,
+  othersFailed: false,
+  trainingTodayCount: 0,
+  studyTodayCount: 0,
+};
+
+describe('todayEmptyView', () => {
+  it('is the page empty state only when weight, training and study are all empty today', () => {
+    expect(todayEmptyView(emptyBase)).toBe('page-empty');
+  });
+
+  it('is one grey line in the weight area when training or study is logged today but weight is not', () => {
+    expect(todayEmptyView({ ...emptyBase, trainingTodayCount: 1 })).toBe('weight-missing');
+    expect(todayEmptyView({ ...emptyBase, studyTodayCount: 2 })).toBe('weight-missing');
+    expect(todayEmptyView({ ...emptyBase, trainingTodayCount: 1, studyTodayCount: 1 })).toBe('weight-missing');
+  });
+
+  it('shows nothing in the weight area once today has a weight', () => {
+    expect(todayEmptyView({ ...emptyBase, weightTodayCount: 1 })).toBe('none');
+    expect(todayEmptyView({ ...emptyBase, weightTodayCount: 1, trainingTodayCount: 1 })).toBe('none');
+  });
+
+  it('is never the page empty state while loading or after a failed load', () => {
+    expect(todayEmptyView({ ...emptyBase, ready: false })).toBe('none');
+    expect(todayEmptyView({ ...emptyBase, othersReady: false })).toBe('none');
+    expect(todayEmptyView({ ...emptyBase, othersFailed: true })).toBe('none');
+  });
+});
+
+describe('todayNoWeightText', () => {
+  afterEach(() => {
+    setAppLocale('zh');
+  });
+
+  it('says 今天还没有记体重 / No weight logged today after the day switch (pastDay false)', () => {
+    expect(todayNoWeightText(false)).toBe('今天还没有记体重');
+    expect(todayNoWeightText()).toBe('今天还没有记体重');
+    setAppLocale('en');
+    expect(todayNoWeightText(false)).toBe('No weight logged today');
+  });
+
+  it('says 这天还没有记体重 / No weight logged this day before the day switch (pastDay true)', () => {
+    expect(todayNoWeightText(true)).toBe('这天还没有记体重');
+    setAppLocale('en');
+    expect(todayNoWeightText(true)).toBe('No weight logged this day');
   });
 });

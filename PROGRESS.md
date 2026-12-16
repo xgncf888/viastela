@@ -11,7 +11,7 @@ Shipped in the skeleton:
 - Client UUID, `recorded_at`, `tz`, frozen `local_day`, `updated_at`, and nullable `deleted_at`.
 - Weight reads use a `local_day` window. Delete is a plain update of `deleted_at`. `soft_delete_weight_record` 已删除.
 - Optimistic save, error toast, and retry on the same id.
-- One-tap `再记` of the last weight. Empty states say `先记第一笔`.
+- One-tap `再记` of the last weight. The 今日 empty state says `今天还没有记录` (`这天没有记录` before the day switch), or one grey line `今天还没有记体重` when training or study is logged today but weight is not.
 - Day-switch setting on 我的, default 04:00, applied only to new rows.
 - Jest coverage for the day boundary, history stability, Singapore to Tokyo, and dedupe.
 - pgTAP coverage that each user can only read and write their own profile and weight rows, anon is denied, and every public table has RLS.
