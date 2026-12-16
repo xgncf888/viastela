@@ -184,7 +184,7 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
             aside={
               <Card>
                 <Row justify="between" align="center">
-                  <Text variant="heading">{t('近 7 日明细', 'Last 7 days')}</Text>
+                  <Text variant="heading">{t('近 7 日明细', 'Daily breakdown')}</Text>
                   <Text variant="caption">{t('按记账日倒序', 'Newest day first')}</Text>
                 </Row>
                 <Divider />

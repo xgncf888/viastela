@@ -31,6 +31,8 @@ test('English: the trend page legend and copy are in English', async ({ page }) 
   await expect(page.getByRole('heading', { name: 'Last 7 days', exact: true })).toBeVisible();
   await expect(page.getByText('Last 28 days', { exact: true })).toBeVisible();
   await expect(page.getByText('Newest day first', { exact: true })).toBeVisible();
+  await expect(page.getByText('Daily breakdown', { exact: true })).toBeVisible();
+  await expect(page.getByText('Last 7 days', { exact: true })).toHaveCount(1);
   await expect(page.getByText('Daily morning weight')).toHaveCount(1);
   await expect(page.getByText('每日晨重')).toHaveCount(0);
   await expect(page.getByText('平滑趋势')).toHaveCount(0);
