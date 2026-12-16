@@ -5,7 +5,9 @@ import {
   saveCustomSupabaseEnv,
 } from '@/config/env';
 import { isLocalModeSelected } from '@/data/auth';
+import { mergePartnerBookkeepingState } from '@/core/bookkeeping-merge';
 import { CHAT_MAX, clampToLimit } from '@/core/input-limits';
+import { keepLatestChats } from '@/core/studio-merge';
 import {
   type BookkeepingState,
   type CoupleChatMessage,
@@ -26,7 +28,6 @@ import {
   type LedgerOwnerId,
   type LedgerTransaction,
   materializeDueRecurringRules,
-  mergePartnerBookkeepingState,
   parseBatchCsvTransactions,
   QUICK_LEDGER_PRESETS,
   type QuickLedgerPreset,
@@ -127,6 +128,27 @@ const CLEAN_RUNTIME_BOOKKEEPING_DEFAULT: BookkeepingState = {
   },
 };
 
+/** Keeps the cleared count only when it is a whole number or null; anything else reads as "nothing recorded". */
+function normalizeChatClearedCount(raw: unknown): Pick<BookkeepingState, 'chatClearedCount'> {
+  if (raw === null) return { chatClearedCount: null };
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0) return { chatClearedCount: raw };
+  return {};
+}
+
+/**
+ * The one trim step for every write into this store, local or cloud write-back: only the latest KEEP_LATEST chat
+ * messages stay (src/core/studio-merge.ts) and the device's cleared count follows. A caller that builds a fresh state
+ * without the count (the cloud pull does) keeps the stored one.
+ */
+function keepLatestOnWrite(next: BookkeepingState): BookkeepingState {
+  const prev = bookkeepingStore.read();
+  const carried =
+    next.chatClearedCount === undefined && prev.chatClearedCount !== undefined
+      ? { ...next, chatClearedCount: prev.chatClearedCount }
+      : next;
+  return keepLatestChats(prev.chatMessages, carried);
+}
+
 const bookkeepingStore = createPersistedStore<BookkeepingState>({
   key: BOOKKEEPING_STORAGE_KEY,
   bus: bookkeepingBus,
@@ -168,6 +190,7 @@ const bookkeepingStore = createPersistedStore<BookkeepingState>({
       chatMessages: Array.isArray(parsed.chatMessages)
         ? stripDemoBookkeepingSeeds(parsed.chatMessages)
         : [...(fallback.chatMessages ?? [])],
+      ...normalizeChatClearedCount(parsed.chatClearedCount),
       accountInitialBalances:
         parsed.accountInitialBalances && typeof parsed.accountInitialBalances === 'object'
           ? parsed.accountInitialBalances
@@ -181,7 +204,7 @@ export function readBookkeepingState(): BookkeepingState {
 }
 
 export function applyRemoteBookkeepingState(state: BookkeepingState): BookkeepingState {
-  return bookkeepingStore.write(state);
+  return bookkeepingStore.write(keepLatestOnWrite(state));
 }
 
 export function resetBookkeepingState(): void {
@@ -189,7 +212,7 @@ export function resetBookkeepingState(): void {
 }
 
 export function writeBookkeepingState(state: BookkeepingState): BookkeepingState {
-  const written = bookkeepingStore.write(state);
+  const written = bookkeepingStore.write(keepLatestOnWrite(state));
   if (!isApplyingRemoteStudioPatch()) {
     queueMicrotask(() => enqueueCurrentSettingsMutation());
   }
@@ -280,11 +303,17 @@ export function connectCoupleRealtimeRoom(
   };
 }
 
+/**
+ * How many transactions and chat messages one live broadcast to the partner carries. Ethan's decision (12/16): this
+ * stays 30. It is NOT the number a device keeps (KEEP_LATEST = 60 in core/studio-merge.ts), so do not merge the two.
+ */
+const PARTNER_BROADCAST_LATEST = 30;
+
 function broadcastStateToPartner(state: BookkeepingState): void {
   if (!state.coupleProfile.autoSyncEnabled) return;
   const payload: Partial<BookkeepingState> = {
-    transactions: state.transactions.slice(0, 30),
-    chatMessages: (state.chatMessages ?? []).slice(-30),
+    transactions: state.transactions.slice(0, PARTNER_BROADCAST_LATEST),
+    chatMessages: (state.chatMessages ?? []).slice(-PARTNER_BROADCAST_LATEST),
     ledgerBooks: state.ledgerBooks,
   };
   try {
@@ -310,10 +339,12 @@ export function ensureRecurringRulesApplied(todayLocalDay: string): {
   const prevIds = new Set(cur.transactions.map((tx) => tx.id));
   const res = materializeDueRecurringRules(cur, todayLocalDay);
   if (res.materializedCount > 0) {
-    writeBookkeepingState(res.state);
+    // Return what was stored: old data with more than KEEP_LATEST chats is trimmed by this write.
+    const written = writeBookkeepingState(res.state);
     for (const tx of res.state.transactions) {
       if (!prevIds.has(tx.id)) enqueueStudioMutation({ kind: 'upsert_tx', tx });
     }
+    return { ...res, state: written };
   }
   return res;
 }
@@ -536,9 +567,10 @@ export function sendCoupleChatMessage(input: {
     ...cur,
     chatMessages: [...list, msg],
   };
-  writeBookkeepingState(next);
-  broadcastStateToPartner(next);
-  return next;
+  // The state that comes back is what was stored: trimmed to KEEP_LATEST, with the cleared count up to date.
+  const written = writeBookkeepingState(next);
+  broadcastStateToPartner(written);
+  return written;
 }
 
 export function bindCoupleFriendAndRoom(input: {
@@ -615,10 +647,10 @@ export function simulatePartnerLiveSyncEvent(todayLocalDay: string): {
     transactions: [addedTx, ...cur.transactions],
     chatMessages: [...(cur.chatMessages ?? [...DEFAULT_COUPLE_CHAT_MESSAGES]), addedChat],
   };
-  writeBookkeepingState(next);
+  const written = writeBookkeepingState(next);
   enqueueStudioMutation({ kind: 'upsert_tx', tx: addedTx });
-  broadcastStateToPartner(next);
-  return { state: next, addedTx, addedChat };
+  broadcastStateToPartner(written);
+  return { state: written, addedTx, addedChat };
 }
 
 export function updateWealthPlanConfig(patch: Partial<WealthPlanConfig>): BookkeepingState {
@@ -810,11 +842,11 @@ export function importPartnerBookkeepingJson(rawJson: string): {
   const incoming = parsed.sanctuary?.bookkeeping ?? parsed;
   const prevIds = new Set(cur.transactions.map((tx) => tx.id));
   const { merged, addedTxCount, addedChatCount } = mergePartnerBookkeepingState(cur, incoming);
-  writeBookkeepingState(merged);
-  for (const tx of merged.transactions) {
+  const written = writeBookkeepingState(merged);
+  for (const tx of written.transactions) {
     if (!prevIds.has(tx.id)) enqueueStudioMutation({ kind: 'upsert_tx', tx });
   }
-  return { state: merged, addedTxCount, addedChatCount };
+  return { state: written, addedTxCount, addedChatCount };
 }
 
 export function importBatchCsvTransactions(
@@ -848,10 +880,11 @@ export function importBatchCsvTransactions(
     ...cur,
     transactions: [...addedList, ...cur.transactions],
   };
-  writeBookkeepingState(next);
+  // Return and broadcast what was stored: old data with more than KEEP_LATEST chats is trimmed by this write.
+  const written = writeBookkeepingState(next);
   for (const tx of addedList) {
     enqueueStudioMutation({ kind: 'upsert_tx', tx });
   }
-  broadcastStateToPartner(next);
-  return { state: next, importedCount: addedList.length };
+  broadcastStateToPartner(written);
+  return { state: written, importedCount: addedList.length };
 }

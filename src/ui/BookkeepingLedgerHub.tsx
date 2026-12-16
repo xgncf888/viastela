@@ -43,6 +43,7 @@ import {
   spinCoupleWishGacha,
 } from '@/core/bookkeeping';
 import { CHAT_MAX, clampToLimit } from '@/core/input-limits';
+import { hasChatBeenCleared } from '@/core/studio-merge';
 import { formatMonthDay, weekdayLabel } from '@/core/local-day';
 import {
   addLedgerTransaction,
@@ -85,6 +86,7 @@ import { theme } from './theme';
 import { useTheme } from './ThemeProvider';
 import { showToast } from './toast';
 import { useI18n } from './use-i18n';
+import { ChatClearedNote } from './ChatClearedNote';
 
 let sliderCssInjected = false;
 function ensureRangeSliderCss() {
@@ -617,6 +619,7 @@ export function BookkeepingLedgerHub({
   // In-App Friend Pairing & Couple Chat Drawer
   const [showCoupleChatDrawer, setShowCoupleChatDrawer] = useState(false);
   const [chatInput, setChatInput] = useState('');
+  const [chatInputFocused, setChatInputFocused] = useState(false);
   const [quotedTxForChat, setQuotedTxForChat] = useState<CoupleChatMessage['linkedTx'] | undefined>(undefined);
   const [friendCodeDraft, setFriendCodeDraft] = useState(state.coupleProfile.partnerFriendCode || 'VS-6612');
   const [roomCodeDraft, setRoomCodeDraft] = useState(state.coupleProfile.roomCode || 'LOVE-88');
@@ -2051,6 +2054,9 @@ export function BookkeepingLedgerHub({
           </View>
 
           <View style={{ gap: 6, maxHeight: 210 }}>
+            {hasChatBeenCleared(state.chatClearedCount) ? (
+              <ChatClearedNote count={state.chatClearedCount ?? null} />
+            ) : null}
             {chatMessages.slice(-6).map((msg) => {
               const isMe = msg.sender === 'me';
               const isSys = msg.sender === 'system';
@@ -2115,6 +2121,8 @@ export function BookkeepingLedgerHub({
                 value={chatInput}
                 onChangeText={(text) => setChatInput(clampToLimit(text, CHAT_MAX))}
                 onKeyPress={handleChatKeyPress}
+                onFocus={() => setChatInputFocused(true)}
+                onBlur={() => setChatInputFocused(false)}
                 minLines={1}
                 maxLines={4}
                 fontSize={theme.font.sm}
@@ -2123,7 +2131,7 @@ export function BookkeepingLedgerHub({
                 placeholderTextColor={pal.muted}
                 style={[
                   styles.smartInput,
-                  { backgroundColor: pal.inputBg, borderColor: pal.pinkBorder, color: pal.ink, minWidth: 0 },
+                  { backgroundColor: pal.inputBg, borderColor: chatInputFocused ? pal.pink : pal.pinkBorder, color: pal.ink, minWidth: 0 },
                 ]}
               />
               <Pressable

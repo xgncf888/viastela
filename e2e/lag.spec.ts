@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type ElementHandle, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
 import { accountingDay, installApi, signIn, weightRow, type TrainingRow } from './session';
@@ -61,8 +61,51 @@ function trainingRow(): TrainingRow {
   };
 }
 
+/**
+ * Resolves once the CSS transitions running on the element have finished.
+ * Called after the pointer moved onto the control and before it is pressed: the 160 ms hover
+ * transition must not be read as press feedback.
+ */
+async function settleTransitions(page: Page, handle: ElementHandle): Promise<void> {
+  // Two frames so a hover transition that was just started is registered.
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  );
+  await handle.evaluate(async (el) => {
+    await Promise.race([
+      Promise.allSettled(el.getAnimations().map((animation) => animation.finished)),
+      new Promise((resolve) => setTimeout(resolve, 1000)),
+    ]);
+  });
+}
+
+/**
+ * Resolves once the element's bounding box has not changed for `frames` consecutive animation frames,
+ * so a press is not measured while a sheet is still sliding in.
+ */
+async function waitForStableBox(locator: Locator, frames = 2): Promise<void> {
+  await locator.evaluate(
+    (el, needed) =>
+      new Promise<void>((resolve) => {
+        let last = '';
+        let same = 0;
+        const tick = () => {
+          const r = el.getBoundingClientRect();
+          const now = [r.x, r.y, r.width, r.height].join(',');
+          same = now === last ? same + 1 : 0;
+          last = now;
+          if (same >= needed) resolve();
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+    frames,
+  );
+}
+
 async function timePress(page: Page, locator: Locator, target: string): Promise<PressSample> {
   await locator.scrollIntoViewIfNeeded();
+  await waitForStableBox(locator);
   const box = await locator.boundingBox();
   if (!box) throw new Error(`no box for ${target}`);
   const x = box.x + box.width / 2;
@@ -106,6 +149,7 @@ async function timePress(page: Page, locator: Locator, target: string): Promise<
       el.removeEventListener('mousedown', onDown, { capture: true });
   }, SAMPLE_WINDOW_MS);
   await page.mouse.move(x, y);
+  await settleTransitions(page, handle);
   await page.mouse.down();
   await page.waitForFunction(
     (windowMs) => {
@@ -377,7 +421,8 @@ test('press, save, and tab switch timings', async ({ page }) => {
     expect(byTarget[name]?.pressed, name).toContain('rgba(38, 36, 31, 0.06)');
   }
   for (const name of ['secondary', 'ghost']) {
-    expect(byTarget[name]?.pressed, name).toMatch(/rgba?\(245, 244, 237/);
+    expect(feedbackMsOf(byTarget[name], name), name).toBeLessThan(FEEDBACK_MAX_MS);
+    expect(byTarget[name]?.pressed, name).toContain('rgba(38, 36, 31, 0.06)');
     expect(byTarget[name]?.pressed, name).not.toContain('matrix(1, 0, 0, 1, 0, 1)');
   }
   expect(save.responsesCompleted.filter((item) => item.method === 'GET')).toEqual([]);

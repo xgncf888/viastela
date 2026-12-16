@@ -7,6 +7,7 @@ import {
   type TimeCapsuleItem,
 } from '@/core/life-gamification';
 import { CAPSULE_MAX, clampToLimit } from '@/core/input-limits';
+import { trimCapsules } from '@/core/studio-merge';
 
 import { newClientId } from './client-id';
 import { createPersistedStore, createPersistedStoreBus, type PersistedStoreListener } from './persisted-store';
@@ -322,7 +323,7 @@ export function readTimeCapsules(): TimeCapsuleItem[] {
 }
 
 export function applyRemoteTimeCapsules(items: readonly TimeCapsuleItem[]): void {
-  timeCapsulesStore.write([...items]);
+  timeCapsulesStore.write(trimCapsules(items).items);
 }
 
 export function resetTimeCapsules(): void {
@@ -330,7 +331,8 @@ export function resetTimeCapsules(): void {
 }
 
 export function writeTimeCapsules(items: readonly TimeCapsuleItem[]): void {
-  timeCapsulesStore.write([...items]);
+  // Only the latest KEEP_LATEST capsules stay (seed capsules excluded): core/studio-merge.ts is the one trim point.
+  timeCapsulesStore.write(trimCapsules(items).items);
   if (!isApplyingRemoteStudioPatch()) {
     queueMicrotask(() => enqueueCurrentSettingsMutation());
   }
@@ -358,9 +360,8 @@ export function addTimeCapsule(input: {
     unlockDay: input.unlockDay.trim(),
     openedAt: null,
   };
-  const next = [item, ...readTimeCapsules()];
-  writeTimeCapsules(next);
-  return next;
+  writeTimeCapsules([item, ...readTimeCapsules()]);
+  return readTimeCapsules();
 }
 
 export function removeTimeCapsule(id: string): TimeCapsuleItem[] {

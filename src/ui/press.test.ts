@@ -18,6 +18,16 @@ test('press tokens match v2 motion specification', () => {
   expect(darkColor.pressed).toBe('rgba(250, 249, 245, 0.08)');
 });
 
+// Secondary and ghost buttons show `fill` on hover and `pressed` while held. If the two were the same
+// colour, a mouse user would get no press feedback at all.
+test.each([
+  ['light', lightColor],
+  ['dark', darkColor],
+])('%s theme: pressed is not the same colour as fill', (_name, palette) => {
+  const norm = (value: string) => value.replace(/\s+/g, '').toLowerCase();
+  expect(norm(palette.pressed)).not.toBe(norm(palette.fill));
+});
+
 test('solid press uses the theme opacity and scale, and snaps when reduced motion is enabled', () => {
   const pressed = solidPressStyle(true, false, false, theme.press, true);
   expect(pressed.opacity).toBe(theme.press.opacity);

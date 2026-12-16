@@ -322,6 +322,92 @@ test.describe('review page', () => {
     expect({ all: await all.boundingBox(), bar: await chipBar(page).boundingBox() }).toEqual(before);
   });
 
+
+  for (const view of ['trend', 'timeline'] as const) {
+    test(`320 wide, English, failed refresh: Retry is fully inside the viewport (${view})`, async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 844 });
+      await page.addInitScript(() => localStorage.setItem('viastela.locale.v1', 'en'));
+      const today = accountingDay();
+      await install(page, { weights: [weightRow('w1', today, 71.4)], journals: true });
+      await page.goto('/');
+      await expect(page.getByRole('button', { name: 'Today', exact: true })).toBeVisible();
+      const openReview = () =>
+        page.evaluate(() => {
+          history.pushState({}, '', '/review');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        });
+      await openReview();
+      await expect(page.getByText('近 28 天走势')).toBeVisible();
+      if (view === 'timeline') {
+        await chip(page, 'Timeline' as '时间线').click();
+        await expect(page.getByText('回顾页的日志')).toBeVisible();
+        await page.route(/\/rest\/v1\/timeline/, (route) =>
+          route.request().method() === 'GET' ? route.fulfill({ status: 500, headers: cors, body: '{}' }) : route.fallback(),
+        );
+        await page.getByRole('button', { name: '日志', exact: true }).click();
+      } else {
+        await page.route(/\/rest\/v1\/weight_records/, (route) =>
+          route.request().method() === 'GET' ? route.fulfill({ status: 500, headers: cors, body: '{}' }) : route.fallback(),
+        );
+        await page.getByRole('button', { name: 'Assets', exact: true }).click();
+        await expect(page).not.toHaveURL(/\/review$/);
+        await openReview();
+      }
+      const retry = page.getByRole('button', { name: 'Retry', exact: true });
+      await expect(retry).toBeVisible();
+      const box = (await retry.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(320);
+      // The visible word, not only the 44px target, is inside too.
+      const textRight = await retry.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getBoundingClientRect().right;
+      });
+      expect(textRight).toBeLessThanOrEqual(320);
+    });
+  }
+
+  test('English failure text keeps a space between "·" and Retry', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => localStorage.setItem('viastela.locale.v1', 'en'));
+    const today = accountingDay();
+    await install(page, { weights: [weightRow('w1', today, 71.4)], journals: true });
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: 'Today', exact: true })).toBeVisible();
+    const openReview = () =>
+      page.evaluate(() => {
+        history.pushState({}, '', '/review');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+    await openReview();
+    await expect(page.getByText('近 28 天走势')).toBeVisible();
+    await page.route(/\/rest\/v1\/weight_records/, (route) =>
+      route.request().method() === 'GET' ? route.fulfill({ status: 500, headers: cors, body: '{}' }) : route.fallback(),
+    );
+    await page.getByRole('button', { name: 'Assets', exact: true }).click();
+    await expect(page).not.toHaveURL(/\/review$/);
+    await openReview();
+    const lead = page.getByText(/Update failed/).first();
+    await expect(lead).toBeVisible();
+    // A trailing normal space is dropped when drawn, so the space has to be one the browser keeps, and it has to be
+    // there: the gap between the end of "·" and the start of "Retry" is at least the width of a space.
+    const gap = await lead.evaluate((el) => {
+      const text = el.firstChild as Text;
+      const dot = text.data.indexOf('·');
+      const range = document.createRange();
+      range.setStart(text, dot);
+      range.setEnd(text, dot + 1);
+      const dotRight = range.getBoundingClientRect().right;
+      const retry = el.parentElement!.querySelector('[role="button"]')!;
+      const retryRange = document.createRange();
+      retryRange.selectNodeContents(retry);
+      return { gap: retryRange.getBoundingClientRect().left - dotRight, tail: text.data.slice(dot + 1) };
+    });
+    expect(gap.tail === ' ' || gap.tail === '\u00a0').toBe(true);
+    expect(gap.gap).toBeGreaterThanOrEqual(2.5);
+  });
+
   test('reads no Studio data: the /studio route chunk is not requested on either view', async ({ page }) => {
     const studio: string[] = [];
     page.on('request', (request) => {
@@ -335,6 +421,28 @@ test.describe('review page', () => {
     await page.waitForTimeout(500);
     expect(studio).toEqual([]);
   });
+
+  for (const where of ['/review', '/trend'] as const) {
+    test(`the trend legend key is an SVG line with the plot line's dash (${where})`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const today = accountingDay();
+      await install(page, { weights: [weightRow('w1', today, 71.4), weightRow('w2', today, 71.0, 20)], journals: true });
+      await page.goto(where);
+      await expect(page.getByText('近 28 天走势')).toBeVisible();
+      const label = page.getByText('平滑趋势', { exact: true });
+      await expect(label).toBeVisible();
+      const key = label.locator('xpath=..');
+      // The key is an <svg> (not a CSS border), and its line carries the same dash as the trend line of the plot.
+      await expect(key.locator('svg')).toHaveCount(1);
+      const legendDash = await key.locator('svg line').getAttribute('stroke-dasharray');
+      const plot = page.locator('svg polyline[stroke-dasharray]').first();
+      const plotDash = await plot.getAttribute('stroke-dasharray');
+      const norm = (value: string | null) => (value ?? '').split(/[\s,]+/).filter(Boolean).join(' ');
+      expect(norm(plotDash)).toBe('5 4');
+      expect(norm(legendDash)).toBe(norm(plotDash));
+      expect(await key.locator('svg line').getAttribute('stroke-width')).toBe(await plot.getAttribute('stroke-width'));
+    });
+  }
 
   test('is not in the bottom bar or the sidebar, and /trend and /timeline keep their own pages', async ({ page }) => {
     await install(page, { weights: [], journals: false });
