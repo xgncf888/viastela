@@ -619,6 +619,7 @@ export function BookkeepingLedgerHub({
   // In-App Friend Pairing & Couple Chat Drawer
   const [showCoupleChatDrawer, setShowCoupleChatDrawer] = useState(false);
   const [chatInput, setChatInput] = useState('');
+  const [chatInputFocused, setChatInputFocused] = useState(false);
   const [quotedTxForChat, setQuotedTxForChat] = useState<CoupleChatMessage['linkedTx'] | undefined>(undefined);
   const [friendCodeDraft, setFriendCodeDraft] = useState(state.coupleProfile.partnerFriendCode || 'VS-6612');
   const [roomCodeDraft, setRoomCodeDraft] = useState(state.coupleProfile.roomCode || 'LOVE-88');
@@ -2120,6 +2121,8 @@ export function BookkeepingLedgerHub({
                 value={chatInput}
                 onChangeText={(text) => setChatInput(clampToLimit(text, CHAT_MAX))}
                 onKeyPress={handleChatKeyPress}
+                onFocus={() => setChatInputFocused(true)}
+                onBlur={() => setChatInputFocused(false)}
                 minLines={1}
                 maxLines={4}
                 fontSize={theme.font.sm}
@@ -2128,7 +2131,7 @@ export function BookkeepingLedgerHub({
                 placeholderTextColor={pal.muted}
                 style={[
                   styles.smartInput,
-                  { backgroundColor: pal.inputBg, borderColor: pal.pinkBorder, color: pal.ink, minWidth: 0 },
+                  { backgroundColor: pal.inputBg, borderColor: chatInputFocused ? pal.pink : pal.pinkBorder, color: pal.ink, minWidth: 0 },
                 ]}
               />
               <Pressable

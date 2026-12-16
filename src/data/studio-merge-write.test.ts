@@ -7,6 +7,8 @@ import { chatClearedNoteText } from '@/ui/chat-cleared-copy';
 import {
   applyRemoteBookkeepingState,
   connectCoupleRealtimeRoom,
+  ensureRecurringRulesApplied,
+  importBatchCsvTransactions,
   importPartnerBookkeepingJson,
   readBookkeepingState,
   resetBookkeepingState,
@@ -343,5 +345,75 @@ describe('capsule order uses the millisecond stamp inside the id', () => {
     const late = { id: 'cap-1766000000000-aaa', createdDay: '2026-12-01' };
     const out = mergeCapsules([early], [late]);
     expect(out.items.map((c) => c.id)).toEqual([late.id, early.id]);
+  });
+});
+
+describe('old data over 60: CSV import and recurring rules return what was stored', () => {
+  const CSV = '2026-11-03,日常家庭账本,expense,我,咖啡茶饮,微信支付,-26.00,Peets手冲咖啡';
+
+  function stored() {
+    return JSON.parse(localStorage.getItem(STUDIO_STORE_KEYS.bookkeeping) ?? '{}') as Record<string, unknown>;
+  }
+
+  /** Data written by a build from before the 60 limit: COUNT messages, with or without a recorded count. */
+  function seedOldData(count: number, cleared?: number) {
+    const base = readBookkeepingState();
+    const data: Record<string, unknown> = { ...base, chatMessages: msgs(0, count) };
+    delete data.chatClearedCount;
+    if (cleared !== undefined) data.chatClearedCount = cleared;
+    localStorage.setItem(STUDIO_STORE_KEYS.bookkeeping, JSON.stringify(data));
+    forgetPersistedMemory();
+    expect(real(readBookkeepingState().chatMessages)).toHaveLength(count);
+  }
+
+  test('CSV import on 70 old messages with no count: returns 60 messages and N = null, same as storage', () => {
+    seedOldData(70);
+    const { state, importedCount } = importBatchCsvTransactions(CSV, '2026-11-03');
+    expect(importedCount).toBe(1);
+    expect(real(state.chatMessages)).toHaveLength(KEEP_LATEST);
+    expect(state.chatClearedCount).toBeNull();
+    expect(state).toEqual(stored());
+    expect(state).toEqual(refresh());
+  });
+
+  test('CSV import on 70 old messages with N = 2: the 10 held messages cut are counted, N = 12', () => {
+    seedOldData(70, 2);
+    const { state } = importBatchCsvTransactions(CSV, '2026-11-03');
+    expect(real(state.chatMessages)).toHaveLength(KEEP_LATEST);
+    expect(state.chatClearedCount).toBe(12);
+    expect(state).toEqual(stored());
+  });
+
+  test('CSV import that adds nothing returns the stored state unchanged', () => {
+    seedOldData(70);
+    const { state, importedCount } = importBatchCsvTransactions('nothing,here', '2026-11-03');
+    expect(importedCount).toBe(0);
+    expect(real(state.chatMessages)).toHaveLength(70);
+  });
+
+  test('recurring rules on 70 old messages with no count: returns 60 messages and N = null, same as storage', () => {
+    seedOldData(70);
+    const { state, materializedCount } = ensureRecurringRulesApplied('2026-11-06');
+    expect(materializedCount).toBeGreaterThan(0);
+    expect(real(state.chatMessages)).toHaveLength(KEEP_LATEST);
+    expect(state.chatClearedCount).toBeNull();
+    expect(state).toEqual(stored());
+    expect(state).toEqual(refresh());
+  });
+
+  test('recurring rules on 70 old messages with N = 2: the 10 held messages cut are counted, N = 12', () => {
+    seedOldData(70, 2);
+    const { state, materializedCount } = ensureRecurringRulesApplied('2026-11-06');
+    expect(materializedCount).toBeGreaterThan(0);
+    expect(state.chatClearedCount).toBe(12);
+    expect(state).toEqual(stored());
+  });
+
+  test('recurring rules with nothing due return the current state unchanged', () => {
+    seedOldData(70);
+    ensureRecurringRulesApplied('2026-11-06');
+    const again = ensureRecurringRulesApplied('2026-11-06');
+    expect(again.materializedCount).toBe(0);
+    expect(again.state).toEqual(readBookkeepingState());
   });
 });
