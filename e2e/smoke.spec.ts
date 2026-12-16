@@ -111,7 +111,7 @@ test('an unknown path offers 回到今日 and opens Today', async ({ page }) => 
   await home.click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('button', { name: '回到今日' })).toHaveCount(0);
-  await expect(page.getByText('先记第一笔').first()).toBeVisible();
+  await expect(page.getByText('今天还没有记录', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '今日' })).toBeVisible();
 });
 
@@ -205,7 +205,7 @@ test('signed-in shell switches tabs and opens the record sheet', async ({ page }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   await expect(page.getByText('今日').first()).toBeVisible();
-  await expect(page.getByText('先记第一笔').first()).toBeVisible();
+  await expect(page.getByText('今天还没有记录', { exact: true })).toBeVisible();
 
   await recordButton(page).click();
   await expect(recordSheetHeading(page)).toBeVisible();

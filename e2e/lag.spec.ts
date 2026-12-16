@@ -13,6 +13,15 @@ import { recordButton, recordSheetHeading, waitForTodayLoaded } from './selector
 const WRITE_DELAY_MS = 800;
 const day = '2026-10-29';
 
+/** Press feedback must show up within this many ms. */
+const FEEDBACK_MAX_MS = 120;
+/**
+ * The sampling window follows the threshold, so it can never be shorter than it.
+ * "Not sampled" then means no press feedback appeared in the whole window. A slow but real
+ * feedback (FEEDBACK_MAX_MS .. SAMPLE_WINDOW_MS) is reported with its measured value.
+ */
+const SAMPLE_WINDOW_MS = 2 * FEEDBACK_MAX_MS;
+
 test.use({ timezoneId: 'UTC', viewport: { width: 390, height: 844 }, colorScheme: 'light' });
 
 type PressSample = {
@@ -60,7 +69,7 @@ async function timePress(page: Page, locator: Locator, target: string): Promise<
   const y = box.y + Math.min(box.height / 2, 18);
   const handle = await locator.elementHandle();
   if (!handle) throw new Error(`no handle for ${target}`);
-  await handle.evaluate((el) => {
+  await handle.evaluate((el, windowMs) => {
     const read = () => {
       const style = getComputedStyle(el);
       return `bg=${style.backgroundColor} opacity=${style.opacity} transform=${style.transform} selected=${el.getAttribute('aria-selected') ?? ''}`;
@@ -87,7 +96,7 @@ async function timePress(page: Page, locator: Locator, target: string): Promise<
           now.includes('rgb(245, 244, 237)');
         if (state.hit == null && visible && now !== state.before) state.hit = elapsed;
         state.pressed = now;
-        if (elapsed < 90) requestAnimationFrame(loop);
+        if (elapsed < windowMs) requestAnimationFrame(loop);
         else if (state.hit == null) state.hit = null;
       };
       requestAnimationFrame(loop);
@@ -95,15 +104,15 @@ async function timePress(page: Page, locator: Locator, target: string): Promise<
     el.addEventListener('mousedown', onDown, { capture: true });
     (window as unknown as { __lagPressOff?: () => void }).__lagPressOff = () =>
       el.removeEventListener('mousedown', onDown, { capture: true });
-  });
+  }, SAMPLE_WINDOW_MS);
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.waitForFunction(
-    () => {
+    (windowMs) => {
       const state = (window as unknown as { __lagPress?: { hit: number | null; start: number } }).__lagPress;
-      return !state || (state.start > 0 && performance.now() - state.start > 120);
+      return !state || (state.start > 0 && performance.now() - state.start > windowMs);
     },
-    null,
+    SAMPLE_WINDOW_MS,
     { timeout: 2000 },
   );
   if (process.env.LAG_SHOTS === '1') {
@@ -164,6 +173,20 @@ async function timePress(page: Page, locator: Locator, target: string): Promise<
     before: sample.before,
     pressed: sample.pressed,
   };
+}
+
+/**
+ * Press-feedback time in ms. A press that was never sampled (missing target, null/undefined/NaN)
+ * must fail loudly here. It must not be turned into a number that happens to look like a result.
+ */
+function feedbackMsOf(press: PressSample | undefined, name: string): number {
+  const value = press?.feedbackMs;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(
+      `没有采到按下反馈时间（feedbackMs）：${name}，值为 ${String(value)}（${SAMPLE_WINDOW_MS} ms 采样窗口内没有观察到按下样式变化）`,
+    );
+  }
+  return value;
 }
 
 async function stamp(locator: Locator): Promise<string> {
@@ -344,13 +367,13 @@ test('press, save, and tab switch timings', async ({ page }) => {
   if (process.env.LAG_ASSERT === '0') return;
 
   const byTarget = Object.fromEntries(presses.map((press) => [press.target, press]));
-  expect(byTarget.primary?.feedbackMs ?? 999).toBeLessThan(120);
+  expect(feedbackMsOf(byTarget.primary, 'primary'), 'primary').toBeLessThan(FEEDBACK_MAX_MS);
   expect(byTarget.primary?.pressed).toContain('opacity=0.86');
   expect(byTarget.primary?.pressed).toContain('matrix(0.98');
   const release = await recordButton(page).evaluate((el) => getComputedStyle(el).transitionDuration);
   expect(release).toMatch(/0\.16s|160ms|0\.1s|100ms/);
   for (const name of ['status-card', 'tab']) {
-    expect(byTarget[name]?.feedbackMs ?? 999, name).toBeLessThan(120);
+    expect(feedbackMsOf(byTarget[name], name), name).toBeLessThan(FEEDBACK_MAX_MS);
     expect(byTarget[name]?.pressed, name).toContain('rgba(38, 36, 31, 0.06)');
   }
   for (const name of ['secondary', 'ghost']) {

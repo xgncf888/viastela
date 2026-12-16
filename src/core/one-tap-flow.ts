@@ -123,7 +123,7 @@ export const ONE_TAP_WORKOUT_PRESETS: readonly OneTapWorkoutPreset[] = [
     reps: 20,
     weightKg: 20,
     bandLevel: null,
-    labelZh: '俯卧撑 20kg × 20次',
+    labelZh: '俯卧撑 20kg × 20 次',
     labelEn: 'Push-ups 20kg × 20',
     isPrimary: true,
   },
@@ -134,8 +134,8 @@ export const ONE_TAP_WORKOUT_PRESETS: readonly OneTapWorkoutPreset[] = [
     reps: 10,
     weightKg: 60,
     bandLevel: null,
-    labelZh: '🏋️ 深蹲 60kg × 10次',
-    labelEn: '🏋️ Squat 60kg × 10',
+    labelZh: '深蹲 60kg × 10 次',
+    labelEn: 'Squat 60kg × 10',
   },
   {
     id: 'wk-bench',
@@ -144,8 +144,8 @@ export const ONE_TAP_WORKOUT_PRESETS: readonly OneTapWorkoutPreset[] = [
     reps: 10,
     weightKg: 50,
     bandLevel: null,
-    labelZh: '💪 卧推 50kg × 10次',
-    labelEn: '💪 Bench 50kg × 10',
+    labelZh: '卧推 50kg × 10 次',
+    labelEn: 'Bench 50kg × 10',
   },
   {
     id: 'wk-pullup',
@@ -154,8 +154,8 @@ export const ONE_TAP_WORKOUT_PRESETS: readonly OneTapWorkoutPreset[] = [
     reps: 10,
     weightKg: null,
     bandLevel: 'green',
-    labelZh: '🟢 引体向上(绿带) × 10次',
-    labelEn: '🟢 Pull-ups (Green) × 10',
+    labelZh: '引体向上(绿带) × 10 次',
+    labelEn: 'Pull-ups (Green) × 10',
   },
 ] as const;
 

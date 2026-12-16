@@ -39,7 +39,7 @@ test('G1 logs weight, a training set, and a study record from Today within 180s'
   });
   await page.goto('/');
   await waitForTodayLoaded(page);
-  await expect(page.getByText('先记第一笔').first()).toBeVisible();
+  await expect(page.getByText('今天还没有记录', { exact: true })).toBeVisible();
   await page.clock.pauseAt(`${day}T08:01:00.000Z`);
 
   const started = Date.now();

@@ -5,6 +5,7 @@ import {
   saveCustomSupabaseEnv,
 } from '@/config/env';
 import { isLocalModeSelected } from '@/data/auth';
+import { CHAT_MAX, clampToLimit } from '@/core/input-limits';
 import {
   type BookkeepingState,
   type CoupleChatMessage,
@@ -512,7 +513,8 @@ export function sendCoupleChatMessage(input: {
   linkedTx?: CoupleChatMessage['linkedTx'];
 }): BookkeepingState {
   const cur = readBookkeepingState();
-  const cleanText = input.text.trim();
+  // Second check behind the input box: a new message is cut to CHAT_MAX code points. Stored messages are never cut.
+  const cleanText = clampToLimit(input.text.trim(), CHAT_MAX);
   if (!cleanText) return cur;
   const sender = input.sender ?? 'me';
   const senderName =

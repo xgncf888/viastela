@@ -66,7 +66,6 @@ export function typeChip(page: Page, label: '体重' | '训练' | '学习' | '�
 export async function waitForTodayLoaded(page: Page): Promise<void> {
   const loaded = page
     .getByText('晨重', { exact: true })
-    .or(page.getByText('先记第一笔', { exact: true }))
     .or(page.getByText('今天还没有记录', { exact: true }));
   await expect(loaded.first()).toBeVisible();
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
