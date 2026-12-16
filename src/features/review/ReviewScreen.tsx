@@ -8,13 +8,35 @@ import { Button } from '@/ui/Button';
 import { Chip } from '@/ui/Chip';
 import { ChipGroup } from '@/ui/ChipGroup';
 import { EmptyState } from '@/ui/EmptyState';
-import { Stack } from '@/ui/layout';
+import { headerSubtitleContent, Row, Stack } from '@/ui/layout';
+import { RefreshStatus } from '@/ui/RefreshStatus';
 import { Text } from '@/ui/Text';
 import { useI18n } from '@/ui/use-i18n';
 
-import type { ReviewSlot } from './review-slot';
+import type { ReviewNav, ReviewSlot, ReviewStatus, ReviewView } from './review-slot';
 
-type ReviewView = 'trend' | 'timeline';
+/**
+ * The page title and the segmented switch, with the background-refresh status at the right end of the switch row.
+ * The status is out of the description's way and takes no row of its own: it sits beside the switch, and while it is idle
+ * it is an empty zero-width view, so nothing moves when it appears or goes away.
+ */
+function ReviewTop({ view, onViewChange, failed, refreshing, timeZone, onRetry }: ReviewNav & ReviewStatus) {
+  const { t } = useI18n();
+  return (
+    <Stack gap="md">
+      <Text variant="heading" accessibilityRole="header">
+        {t('回顾', 'Review')}
+      </Text>
+      <Row justify="between" gap="sm">
+        <ChipGroup segmented>
+          <Chip label={t('趋势', 'Trend')} selected={view === 'trend'} segmented onPress={() => onViewChange('trend')} />
+          <Chip label={t('时间线', 'Timeline')} selected={view === 'timeline'} segmented onPress={() => onViewChange('timeline')} />
+        </ChipGroup>
+        <RefreshStatus status={headerSubtitleContent({ failed, refreshing }).status} onRetry={onRetry} timeZone={timeZone} />
+      </Row>
+    </Stack>
+  );
+}
 
 /**
  * Hidden route. Trend and timeline are the existing screens; the chips only decide which one is mounted.
@@ -23,22 +45,13 @@ type ReviewView = 'trend' | 'timeline';
 export function ReviewScreen() {
   const { t } = useI18n();
   const [view, setView] = useState<ReviewView>('trend');
+  const nav: ReviewNav = { view, onViewChange: setView };
 
-  const top = (
-    <Stack gap="md">
-      <Text variant="heading" accessibilityRole="header">
-        {t('回顾', 'Review')}
-      </Text>
-      <ChipGroup segmented>
-        <Chip label={t('趋势', 'Trend')} selected={view === 'trend'} segmented onPress={() => setView('trend')} />
-        <Chip label={t('时间线', 'Timeline')} selected={view === 'timeline'} segmented onPress={() => setView('timeline')} />
-      </ChipGroup>
-    </Stack>
-  );
   const loading = <Text variant="muted">{t('读取中…', 'Loading…')}</Text>;
 
   const trendSlot: ReviewSlot = {
-    top,
+    nav,
+    Top: ReviewTop,
     loading,
     empty: () => (
       <View testID="empty-trend">
@@ -51,7 +64,8 @@ export function ReviewScreen() {
     ),
   };
   const timelineSlot: ReviewSlot = {
-    top,
+    nav,
+    Top: ReviewTop,
     loading,
     empty: (onCreate) => (
       <View testID="empty-timeline">
