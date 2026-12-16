@@ -6,6 +6,7 @@ import {
   type SanctuaryStageState,
   type TimeCapsuleItem,
 } from '@/core/life-gamification';
+import { CAPSULE_MAX, clampToLimit } from '@/core/input-limits';
 
 import { newClientId } from './client-id';
 import { createPersistedStore, createPersistedStoreBus, type PersistedStoreListener } from './persisted-store';
@@ -343,7 +344,8 @@ export function addTimeCapsule(input: {
   unlockDay: string;
 }): TimeCapsuleItem[] {
   const cleanTitle = input.title.trim();
-  const cleanMsg = input.message.trim();
+  // Second check behind the input box: a new letter is cut to CAPSULE_MAX code points. Stored capsules are never cut.
+  const cleanMsg = clampToLimit(input.message.trim(), CAPSULE_MAX);
   if (!cleanTitle || !cleanMsg || !/^\d{4}-\d{2}-\d{2}$/.test(input.unlockDay.trim())) {
     return readTimeCapsules();
   }
