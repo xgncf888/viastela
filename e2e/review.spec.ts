@@ -336,6 +336,28 @@ test.describe('review page', () => {
     expect(studio).toEqual([]);
   });
 
+  for (const where of ['/review', '/trend'] as const) {
+    test(`the trend legend key is an SVG line with the plot line's dash (${where})`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const today = accountingDay();
+      await install(page, { weights: [weightRow('w1', today, 71.4), weightRow('w2', today, 71.0, 20)], journals: true });
+      await page.goto(where);
+      await expect(page.getByText('近 28 天走势')).toBeVisible();
+      const label = page.getByText('平滑趋势', { exact: true });
+      await expect(label).toBeVisible();
+      const key = label.locator('xpath=..');
+      // The key is an <svg> (not a CSS border), and its line carries the same dash as the trend line of the plot.
+      await expect(key.locator('svg')).toHaveCount(1);
+      const legendDash = await key.locator('svg line').getAttribute('stroke-dasharray');
+      const plot = page.locator('svg polyline[stroke-dasharray]').first();
+      const plotDash = await plot.getAttribute('stroke-dasharray');
+      const norm = (value: string | null) => (value ?? '').split(/[\s,]+/).filter(Boolean).join(' ');
+      expect(norm(plotDash)).toBe('5 4');
+      expect(norm(legendDash)).toBe(norm(plotDash));
+      expect(await key.locator('svg line').getAttribute('stroke-width')).toBe(await plot.getAttribute('stroke-width'));
+    });
+  }
+
   test('is not in the bottom bar or the sidebar, and /trend and /timeline keep their own pages', async ({ page }) => {
     await install(page, { weights: [], journals: false });
     for (const width of [390, 1280]) {
