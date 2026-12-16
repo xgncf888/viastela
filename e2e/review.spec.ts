@@ -19,12 +19,11 @@ test.use({ timezoneId: 'UTC' });
 test.describe.configure({ timeout: 60_000 });
 
 /**
- * The trend card title in the language the page is showing: 「近 28 天走势」, or "Last 28 days" in English.
- * Read from the stored locale, so a test that switches language waits for the title that language shows.
+ * The trend card title, found by testID rather than by its copy, so it works in either language
+ * and does not break when the wording changes. Shown once the trend card is on screen.
  */
-async function trendTitle(page: Page): Promise<string> {
-  const locale = await page.evaluate(() => window.localStorage.getItem('viastela.locale.v1'));
-  return locale === 'en' ? 'Last 28 days' : '近 28 天走势';
+function trendTitle(page: Page) {
+  return page.getByTestId('trend-card-title');
 }
 
 const cors = {
@@ -128,7 +127,7 @@ test.describe('review page', () => {
     // The whole block is the empty state: no 7 rows of 「无记录」, no list card, no second title.
     await expect(page.getByText('无记录', { exact: true })).toHaveCount(0);
     await expect(page.getByText('近 7 日明细')).toHaveCount(0);
-    await expect(page.getByText('近 28 天走势')).toHaveCount(0);
+    await expect(trendTitle(page)).toHaveCount(0);
     await expect(page.getByRole('heading', { name: '近 7 日' })).toHaveCount(0);
     await expect(empty.getByRole('button')).toHaveCount(1);
     await empty.getByRole('button', { name: '记体重', exact: true }).click();
@@ -190,7 +189,7 @@ test.describe('review page', () => {
       await install(page, { weights: [weightRow('w1', today, 71.4), weightRow('w2', today, 71.0, 20)], journals: true });
       await page.goto('/review');
       await expect(chip(page, '趋势')).toBeVisible();
-      await expect(page.getByText('近 28 天走势')).toBeVisible();
+      await expect(trendTitle(page)).toBeVisible();
       await expect(page.getByTestId('empty-trend')).toHaveCount(0);
       // One title: 「回顾」 plus the chips. No second big title under them.
       await expect(page.getByRole('heading', { name: '回顾' })).toBeVisible();
@@ -253,11 +252,11 @@ test.describe('review page', () => {
     await openReview();
     const note = page.getByText(TREND_NOTE, { exact: true });
     await expect(note).toBeVisible();
-    await expect(page.getByText('近 28 天走势')).toBeVisible();
+    await expect(trendTitle(page)).toBeVisible();
     const still = async () => ({
       note: await note.boundingBox(),
       bar: await chipBar(page).boundingBox(),
-      card: await page.getByText('近 28 天走势').boundingBox(),
+      card: await trendTitle(page).boundingBox(),
     });
     const before = await still();
 
@@ -346,7 +345,7 @@ test.describe('review page', () => {
           window.dispatchEvent(new PopStateEvent('popstate'));
         });
       await openReview();
-      await expect(page.getByText(await trendTitle(page), { exact: true })).toBeVisible();
+      await expect(trendTitle(page)).toBeVisible();
       if (view === 'timeline') {
         await chip(page, 'Timeline' as '时间线').click();
         await expect(page.getByText('回顾页的日志')).toBeVisible();
@@ -390,7 +389,7 @@ test.describe('review page', () => {
         window.dispatchEvent(new PopStateEvent('popstate'));
       });
     await openReview();
-    await expect(page.getByText(await trendTitle(page), { exact: true })).toBeVisible();
+    await expect(trendTitle(page)).toBeVisible();
     await page.route(/\/rest\/v1\/weight_records/, (route) =>
       route.request().method() === 'GET' ? route.fulfill({ status: 500, headers: cors, body: '{}' }) : route.fallback(),
     );
@@ -437,19 +436,23 @@ test.describe('review page', () => {
       const today = accountingDay();
       await install(page, { weights: [weightRow('w1', today, 71.4), weightRow('w2', today, 71.0, 20)], journals: true });
       await page.goto(where);
-      await expect(page.getByText('近 28 天走势')).toBeVisible();
+      await expect(trendTitle(page)).toBeVisible();
       const label = page.getByText('平滑趋势', { exact: true });
       await expect(label).toBeVisible();
       const key = label.locator('xpath=..');
       // The key is an <svg> (not a CSS border), and its line carries the same dash as the trend line of the plot.
       await expect(key.locator('svg')).toHaveCount(1);
       const legendDash = await key.locator('svg line').getAttribute('stroke-dasharray');
-      const plot = page.locator('svg polyline[stroke-dasharray]').first();
+      const plot = page.getByTestId('trend-line');
       const plotDash = await plot.getAttribute('stroke-dasharray');
       const norm = (value: string | null) => (value ?? '').split(/[\s,]+/).filter(Boolean).join(' ');
       expect(norm(plotDash)).toBe('5 4');
       expect(norm(legendDash)).toBe(norm(plotDash));
       expect(await key.locator('svg line').getAttribute('stroke-width')).toBe(await plot.getAttribute('stroke-width'));
+      // Same color too: the legend key and the trend line share one stroke.
+      const legendStroke = await key.locator('svg line').getAttribute('stroke');
+      expect(legendStroke).toBeTruthy();
+      expect(legendStroke).toBe(await plot.getAttribute('stroke'));
     });
   }
 

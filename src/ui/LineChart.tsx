@@ -194,6 +194,7 @@ function WebPlot({
       stroke: color.moss,
       strokeWidth: theme.layout.stroke,
       strokeDasharray: TREND_DASH,
+      'data-testid': 'trend-line',
       strokeLinejoin: 'round',
       strokeLinecap: 'round',
     }),
@@ -275,6 +276,7 @@ function NativePlot({
         stroke={color.moss}
         strokeWidth={theme.layout.stroke}
         strokeDasharray={TREND_DASH}
+        testID="trend-line"
         strokeLinejoin="round"
         strokeLinecap="round"
       />
@@ -716,10 +718,13 @@ function TrendLegendSwatch({ color }: { color: string }) {
   if (Platform.OS === 'web') {
     return svg('svg', { width, height, accessibilityElementsHidden: true, 'aria-hidden': true }, svg('line', line));
   }
+  // Decorative: the label beside it is read instead. Web already hides the <svg> with aria-hidden.
   return (
-    <Svg width={width} height={height}>
-      <Line {...line} />
-    </Svg>
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Svg width={width} height={height}>
+        <Line {...line} />
+      </Svg>
+    </View>
   );
 }
 
