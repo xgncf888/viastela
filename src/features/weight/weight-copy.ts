@@ -8,6 +8,8 @@ export const TODAY_EMPTY_TITLE = '今天还没有记录';
 export const PAST_DAY_EMPTY_TITLE = '这天没有记录';
 /** 今日 has a training or study record today but no weight: one grey line in the weight area, not the page empty state. */
 export const TODAY_NO_WEIGHT_TEXT = '今天还没有记体重';
+/** Same line before the 04:00 day switch, when 今日 shows the previous accounting day. */
+export const PAST_DAY_NO_WEIGHT_TEXT = '这天还没有记体重';
 
 export type AverageCaption = {
   headline: string;
@@ -108,4 +110,11 @@ export function excludePending<T extends { id: string }>(
 
 export function labelsForDay(records: readonly WeightRecord[], localDay: string): string[] {
   return recordsOnDay(records, localDay).map((_, index) => weighInLabel(index));
+}
+
+/** The grey weight-area line: 「今天还没有记体重」, or 「这天还没有记体重」 before the day switch (pastDay). */
+export function todayNoWeightText(pastDay = false): string {
+  return pastDay
+    ? tr(PAST_DAY_NO_WEIGHT_TEXT, 'No weight logged this day')
+    : tr(TODAY_NO_WEIGHT_TEXT, 'No weight logged today');
 }

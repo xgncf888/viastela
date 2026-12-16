@@ -1,5 +1,6 @@
-import { describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it } from '@jest/globals';
 
+import { setAppLocale } from '@/core/i18n';
 import type { WeightRecord } from '@/core/weight-stats';
 import {
   LOADING_TEXT,
@@ -9,6 +10,7 @@ import {
   excludePending,
   labelsForDay,
   todayEmptyView,
+  todayNoWeightText,
   todayReadout,
   weightColumnPhase,
 } from '@/features/weight/weight-copy';
@@ -129,5 +131,24 @@ describe('todayEmptyView', () => {
     expect(todayEmptyView({ ...emptyBase, ready: false })).toBe('none');
     expect(todayEmptyView({ ...emptyBase, othersReady: false })).toBe('none');
     expect(todayEmptyView({ ...emptyBase, othersFailed: true })).toBe('none');
+  });
+});
+
+describe('todayNoWeightText', () => {
+  afterEach(() => {
+    setAppLocale('zh');
+  });
+
+  it('says 今天还没有记体重 / No weight logged today after the day switch (pastDay false)', () => {
+    expect(todayNoWeightText(false)).toBe('今天还没有记体重');
+    expect(todayNoWeightText()).toBe('今天还没有记体重');
+    setAppLocale('en');
+    expect(todayNoWeightText(false)).toBe('No weight logged today');
+  });
+
+  it('says 这天还没有记体重 / No weight logged this day before the day switch (pastDay true)', () => {
+    expect(todayNoWeightText(true)).toBe('这天还没有记体重');
+    setAppLocale('en');
+    expect(todayNoWeightText(true)).toBe('No weight logged this day');
   });
 });

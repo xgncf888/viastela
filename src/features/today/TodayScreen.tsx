@@ -22,7 +22,7 @@ import { useLayoutClass, useShellInset } from '@/ui/chrome';
 import { useStudy } from '@/features/study/StudyProvider';
 import { useTraining } from '@/features/training/TrainingProvider';
 import {
-  TODAY_NO_WEIGHT_TEXT,
+  todayNoWeightText,
   averageCaption,
   excludePending,
   todayEmptyView,
@@ -234,7 +234,7 @@ export function TodayScreen() {
                   {emptyView === 'weight-missing' ? (
                     <Stack gap="md">
                       <View testID="today-weight-missing">
-                        <Text variant="muted">{t(TODAY_NO_WEIGHT_TEXT, 'No weight logged today')}</Text>
+                        <Text variant="muted">{todayNoWeightText(beforeSwitch)}</Text>
                       </View>
                       <Button
                         label={weightAction.label}
