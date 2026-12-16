@@ -9,7 +9,7 @@ import { useLayoutClass, useShellInset } from '@/ui/chrome';
 import { useOptionalStudy } from '@/features/study/StudyProvider';
 import { useOptionalTraining } from '@/features/training/TrainingProvider';
 import { AverageHeadline } from '@/features/weight/WeightSummary';
-import { excludePending, LOADING_TEXT, weighInLabel } from '@/features/weight/weight-copy';
+import { excludePending, loadingText, weighInLabel } from '@/features/weight/weight-copy';
 import { useWeight } from '@/features/weight/WeightProvider';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
@@ -133,7 +133,7 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
                     <Text variant="caption">{`${startLabel} — ${endLabel}`}</Text>
                   </Row>
                   <Divider />
-                  {!ready ? (review ? review.loading : <Text variant="muted">{LOADING_TEXT}</Text>) : null}
+                  {!ready ? (review ? review.loading : <Text variant="muted">{loadingText()}</Text>) : null}
                   {ready && series.points.length === 0 && !review ? (
                     <EmptyState
                       title={t('还没有体重', 'No weigh-ins yet')}
