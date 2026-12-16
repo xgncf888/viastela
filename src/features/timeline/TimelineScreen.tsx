@@ -224,17 +224,26 @@ export function TimelineScreen({ review }: { review?: ReviewSlot } = {}) {
           if (cursor && !loadingMore) void loadMore();
         }}
       >
-        {review?.top}
-        <ScreenHeader
-          kicker="记录"
-          title="时间线"
-          subtitle={{
-            failed: ready && refreshError,
-            refreshing: ready && refreshing,
-            timeZone,
-            onRetry: retryRefresh,
-          }}
-        />
+        {review ? (
+          <review.Top
+            {...review.nav}
+            failed={ready && refreshError}
+            refreshing={ready && refreshing}
+            timeZone={timeZone}
+            onRetry={retryRefresh}
+          />
+        ) : (
+          <ScreenHeader
+            kicker="记录"
+            title="时间线"
+            subtitle={{
+              failed: ready && refreshError,
+              refreshing: ready && refreshing,
+              timeZone,
+              onRetry: retryRefresh,
+            }}
+          />
+        )}
         <Row justify="between" align="center" wrap>
           <ChipGroup segmented>
             {FILTERS.map((choice) => (

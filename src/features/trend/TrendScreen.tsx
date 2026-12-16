@@ -29,6 +29,8 @@ import { lazyStudio } from '@/features/shell/lazy-studio';
 
 const LazyTrendStudioPanel = lazyStudio((mod) => mod.TrendStudioPanel, { silent: true });
 
+const TREND_DESCRIPTION = '均重用每天最早的一笔。同一天更晚的记录是复测，不进均重。';
+
 function shortWeekday(localDay: string): string {
   return weekdayLabel(localDay).replace('星期', '周');
 }
@@ -73,21 +75,38 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
       ? series.points.reduce((best, cur) => (cur.raw < best.raw ? cur : best), series.points[0]!)
       : null;
 
+  /** /review with no weigh-in in the 28 days (so none in the 7-day list either): one empty state for the whole block. */
+  const reviewEmpty = Boolean(review) && ready && series.points.length === 0;
+
   return (
     <Screen>
       <Content width="wide" inset={inset}>
-        {review?.top}
-        <ScreenHeader
-          kicker="趋势"
-          title="近 7 日"
-          subtitle={{
-            failed: refreshError,
-            refreshing,
-            description: '均重用每天最早的一笔。同一天更晚的记录是复测，不进均重。',
-            timeZone,
-            onRetry: () => void reload(),
-          }}
-        />
+        {review ? (
+          <review.Top
+            {...review.nav}
+            failed={ready && refreshError}
+            refreshing={ready && refreshing}
+            timeZone={timeZone}
+            onRetry={() => void reload()}
+          />
+        ) : null}
+        {review ? (
+          reviewEmpty ? null : (
+            <Text variant="muted">{TREND_DESCRIPTION}</Text>
+          )
+        ) : (
+          <ScreenHeader
+            kicker="趋势"
+            title="近 7 日"
+            subtitle={{
+              failed: refreshError,
+              refreshing,
+              description: TREND_DESCRIPTION,
+              timeZone,
+              onRetry: () => void reload(),
+            }}
+          />
+        )}
         {loadError ? (
           <Callout
             message={loadError}
@@ -95,90 +114,93 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
           />
         ) : null}
 
-        <Columns
-          main={
-            <Stack gap="md">
-              <AverageHeadline records={counted} endDay={endDay} />
+        {review && reviewEmpty ? (
+          <Card>{review.empty(() => openRecordSheet())}</Card>
+        ) : (
+          <Columns
+            main={
+              <Stack gap="md">
+                <AverageHeadline records={counted} endDay={endDay} />
+                <Card>
+                  <Row justify="between" align="center" gap="sm" wrap>
+                    <Text variant="heading">近 28 天走势</Text>
+                    <Text variant="caption">{`${startLabel} — ${endLabel}`}</Text>
+                  </Row>
+                  <Divider />
+                  {!ready ? (review ? review.loading : <Text variant="muted">{LOADING_TEXT}</Text>) : null}
+                  {ready && series.points.length === 0 && !review ? (
+                    <EmptyState
+                      title="还没有体重"
+                      description="记下体重后，这里会画出每天最早的体重，以及一条平滑趋势。"
+                      action={<Button label="记录" variant="secondary" onPress={() => openRecordSheet()} />}
+                    />
+                  ) : null}
+                  {ready && series.points.length > 0 ? (
+                    <Stack gap="sm">
+                      <LineChart
+                        points={series.points}
+                        ticks={ticks}
+                        unit="kg"
+                        height={chartHeight}
+                        startLabel={startLabel}
+                        endLabel={endLabel}
+                        rawLabel="每日晨重"
+                        trendLabel="平滑趋势"
+                        activePointId={selectedDay}
+                        onSelectPointId={setSelectedDay}
+                        accessibilityLabel={`近 28 天走势，${startLabel}至${endLabel}。圆点是每天最早的体重，虚线是平滑趋势，不是均重。`}
+                      />
+                      {meanRaw !== null && minRaw !== null && maxRaw !== null ? (
+                        <Text variant="caption">
+                          {`28 天 均值 ${formatKg(meanRaw)} kg · 最低 ${formatKg(minRaw)} kg · 最高 ${formatKg(maxRaw)} kg`}
+                        </Text>
+                      ) : null}
+                      <Text variant="muted">圆点是每天最早的体重。虚线是指数平滑，不是另一条均重。</Text>
+                    </Stack>
+                  ) : null}
+                </Card>
+              </Stack>
+            }
+            aside={
               <Card>
-                <Row justify="between" align="center" gap="sm" wrap>
-                  <Text variant="heading">近 28 天走势</Text>
-                  <Text variant="caption">{`${startLabel} — ${endLabel}`}</Text>
+                <Row justify="between" align="center">
+                  <Text variant="heading">近 7 日明细</Text>
+                  <Text variant="caption">按记账日倒序</Text>
                 </Row>
                 <Divider />
-                {!ready ? (review ? review.loading : <Text variant="muted">{LOADING_TEXT}</Text>) : null}
-                {ready && series.points.length === 0 && review ? review.empty(() => openRecordSheet()) : null}
-                {ready && series.points.length === 0 && !review ? (
-                  <EmptyState
-                    title="还没有体重"
-                    description="记下体重后，这里会画出每天最早的体重，以及一条平滑趋势。"
-                    action={<Button label="记录" variant="secondary" onPress={() => openRecordSheet()} />}
-                  />
-                ) : null}
-                {ready && series.points.length > 0 ? (
-                  <Stack gap="sm">
-                    <LineChart
-                      points={series.points}
-                      ticks={ticks}
-                      unit="kg"
-                      height={chartHeight}
-                      startLabel={startLabel}
-                      endLabel={endLabel}
-                      rawLabel="每日晨重"
-                      trendLabel="平滑趋势"
-                      activePointId={selectedDay}
-                      onSelectPointId={setSelectedDay}
-                      accessibilityLabel={`近 28 天走势，${startLabel}至${endLabel}。圆点是每天最早的体重，虚线是平滑趋势，不是均重。`}
-                    />
-                    {meanRaw !== null && minRaw !== null && maxRaw !== null ? (
-                      <Text variant="caption">
-                        {`28 天 均值 ${formatKg(meanRaw)} kg · 最低 ${formatKg(minRaw)} kg · 最高 ${formatKg(maxRaw)} kg`}
-                      </Text>
-                    ) : null}
-                    <Text variant="muted">圆点是每天最早的体重。虚线是指数平滑，不是另一条均重。</Text>
-                  </Stack>
-                ) : null}
+                {days.map((day, index) => (
+                  <Fragment key={day.localDay}>
+                    {index > 0 ? <Divider /> : null}
+                    <Stack gap="xs">
+                      <Row justify="between" align="center" gap="sm">
+                        <Row gap="xs" align="center">
+                          <Text variant="body">{formatMonthDay(day.localDay)}</Text>
+                          <Text variant="caption">{shortWeekday(day.localDay)}</Text>
+                        </Row>
+                        {day.primary ? (
+                          <Text variant="body">
+                            {weighInLabel(0)} {formatKg(day.primary.weightKg)} kg ·{' '}
+                            {formatClock(day.primary.recordedAt, day.primary.tz)}
+                          </Text>
+                        ) : (
+                          <Text variant="muted">无记录</Text>
+                        )}
+                      </Row>
+                      {day.notes.map((note, noteIndex) => (
+                        <Row key={note.id} justify="end">
+                          <Text variant="muted">
+                            {weighInLabel(noteIndex + 1)} {formatKg(note.weightKg)} kg ·{' '}
+                            {formatClock(note.recordedAt, note.tz)}
+                          </Text>
+                        </Row>
+                      ))}
+                    </Stack>
+                  </Fragment>
+                ))}
               </Card>
-            </Stack>
-          }
-          aside={
-            <Card>
-              <Row justify="between" align="center">
-                <Text variant="heading">近 7 日明细</Text>
-                <Text variant="caption">按记账日倒序</Text>
-              </Row>
-              <Divider />
-              {days.map((day, index) => (
-                <Fragment key={day.localDay}>
-                  {index > 0 ? <Divider /> : null}
-                  <Stack gap="xs">
-                    <Row justify="between" align="center" gap="sm">
-                      <Row gap="xs" align="center">
-                        <Text variant="body">{formatMonthDay(day.localDay)}</Text>
-                        <Text variant="caption">{shortWeekday(day.localDay)}</Text>
-                      </Row>
-                      {day.primary ? (
-                        <Text variant="body">
-                          {weighInLabel(0)} {formatKg(day.primary.weightKg)} kg ·{' '}
-                          {formatClock(day.primary.recordedAt, day.primary.tz)}
-                        </Text>
-                      ) : (
-                        <Text variant="muted">无记录</Text>
-                      )}
-                    </Row>
-                    {day.notes.map((note, noteIndex) => (
-                      <Row key={note.id} justify="end">
-                        <Text variant="muted">
-                          {weighInLabel(noteIndex + 1)} {formatKg(note.weightKg)} kg ·{' '}
-                          {formatClock(note.recordedAt, note.tz)}
-                        </Text>
-                      </Row>
-                    ))}
-                  </Stack>
-                </Fragment>
-              ))}
-            </Card>
-          }
-        />
+            }
+          />
+        )}
 
         <StudioSectionToggle
           title="4D 跨维相关性洞察与年度 OKR 星图"
