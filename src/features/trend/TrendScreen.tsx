@@ -1,6 +1,7 @@
 import { Fragment, Suspense, useEffect, useState } from 'react';
 
-import { computeLocalDay, formatClock, formatMonthDay, weekdayLabel } from '@/core/local-day';
+import { computeLocalDay, formatClock } from '@/core/local-day';
+import { formatMonthDay, weekdayLabel } from '@/core/local-day-copy';
 import { formatKg, summarizeWindow } from '@/core/weight-stats';
 import { useRefreshOnFocus } from '@/data/refresh-on-focus';
 import { openRecordSheet } from '@/features/record/record-sheet-store';
@@ -8,7 +9,7 @@ import { useLayoutClass, useShellInset } from '@/ui/chrome';
 import { useOptionalStudy } from '@/features/study/StudyProvider';
 import { useOptionalTraining } from '@/features/training/TrainingProvider';
 import { AverageHeadline } from '@/features/weight/WeightSummary';
-import { excludePending, LOADING_TEXT, weighInLabel } from '@/features/weight/weight-copy';
+import { excludePending, loadingText, weighInLabel } from '@/features/weight/weight-copy';
 import { useWeight } from '@/features/weight/WeightProvider';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
@@ -20,6 +21,7 @@ import { LineChart } from '@/ui/LineChart';
 import { Screen } from '@/ui/Screen';
 import { Text } from '@/ui/Text';
 import { theme } from '@/ui/theme';
+import { useI18n } from '@/ui/use-i18n';
 import { StudioLoadingFallback, StudioSectionToggle } from '@/ui/WorkbenchPills';
 
 import type { ReviewSlot } from '@/features/review/review-slot';
@@ -30,9 +32,12 @@ import { lazyStudio } from '@/features/shell/lazy-studio';
 const LazyTrendStudioPanel = lazyStudio((mod) => mod.TrendStudioPanel, { silent: true });
 
 const TREND_DESCRIPTION = '均重用每天最早的一笔。同一天更晚的记录是复测，不进均重。';
+const TREND_DESCRIPTION_EN =
+  'The average uses the first weigh-in of each day. Later weigh-ins on the same day are re-weighs and are not counted.';
 
-function shortWeekday(localDay: string): string {
-  return weekdayLabel(localDay).replace('星期', '周');
+function shortWeekday(localDay: string, isEn: boolean): string {
+  const label = weekdayLabel(localDay);
+  return isEn ? label.slice(0, 3) : label.replace('星期', '周');
 }
 
 export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
@@ -41,6 +46,7 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
   const study = useOptionalStudy();
   const inset = useShellInset();
   const layout = useLayoutClass();
+  const { t, isEn } = useI18n();
   const [now, setNow] = useState(() => new Date());
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [studioExpanded, setStudioExpanded] = useState(false);
@@ -92,16 +98,16 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
         ) : null}
         {review ? (
           reviewEmpty ? null : (
-            <Text variant="muted">{TREND_DESCRIPTION}</Text>
+            <Text variant="muted">{t(TREND_DESCRIPTION, TREND_DESCRIPTION_EN)}</Text>
           )
         ) : (
           <ScreenHeader
-            kicker="趋势"
-            title="近 7 日"
+            kicker={t('趋势', 'Trends')}
+            title={t('近 7 日', 'Last 7 days')}
             subtitle={{
               failed: refreshError,
               refreshing,
-              description: TREND_DESCRIPTION,
+              description: t(TREND_DESCRIPTION, TREND_DESCRIPTION_EN),
               timeZone,
               onRetry: () => void reload(),
             }}
@@ -110,7 +116,7 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
         {loadError ? (
           <Callout
             message={loadError}
-            action={<Button label="重试" variant="secondary" onPress={() => void reload()} />}
+            action={<Button label={t('重试', 'Retry')} variant="secondary" onPress={() => void reload()} />}
           />
         ) : null}
 
@@ -123,16 +129,19 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
                 <AverageHeadline records={counted} endDay={endDay} />
                 <Card>
                   <Row justify="between" align="center" gap="sm" wrap>
-                    <Text variant="heading">近 28 天走势</Text>
+                    <Text variant="heading">{t('近 28 天走势', 'Last 28 days')}</Text>
                     <Text variant="caption">{`${startLabel} — ${endLabel}`}</Text>
                   </Row>
                   <Divider />
-                  {!ready ? (review ? review.loading : <Text variant="muted">{LOADING_TEXT}</Text>) : null}
+                  {!ready ? (review ? review.loading : <Text variant="muted">{loadingText()}</Text>) : null}
                   {ready && series.points.length === 0 && !review ? (
                     <EmptyState
-                      title="还没有体重"
-                      description="记下体重后，这里会画出每天最早的体重，以及一条平滑趋势。"
-                      action={<Button label="记录" variant="secondary" onPress={() => openRecordSheet()} />}
+                      title={t('还没有体重', 'No weigh-ins yet')}
+                      description={t(
+                        '记下体重后，这里会画出每天最早的体重，以及一条平滑趋势。',
+                        'Log a weigh-in and this chart shows the first weight of each day, plus a smoothed trend.',
+                      )}
+                      action={<Button label={t('记录', 'Log')} variant="secondary" onPress={() => openRecordSheet()} />}
                     />
                   ) : null}
                   {ready && series.points.length > 0 ? (
@@ -144,18 +153,29 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
                         height={chartHeight}
                         startLabel={startLabel}
                         endLabel={endLabel}
-                        rawLabel="每日晨重"
-                        trendLabel="平滑趋势"
+                        rawLabel={t('每日晨重', 'Daily morning weight')}
+                        trendLabel={t('平滑趋势', 'Smoothed trend')}
                         activePointId={selectedDay}
                         onSelectPointId={setSelectedDay}
-                        accessibilityLabel={`近 28 天走势，${startLabel}至${endLabel}。圆点是每天最早的体重，虚线是平滑趋势，不是均重。`}
+                        accessibilityLabel={t(
+                          `近 28 天走势，${startLabel}至${endLabel}。圆点是每天最早的体重，虚线是平滑趋势，不是均重。`,
+                          `Last 28 days, ${startLabel} to ${endLabel}. Dots are the first weight of each day. The dashed line is the smoothed trend, not the average.`,
+                        )}
                       />
                       {meanRaw !== null && minRaw !== null && maxRaw !== null ? (
                         <Text variant="caption">
-                          {`28 天 均值 ${formatKg(meanRaw)} kg · 最低 ${formatKg(minRaw)} kg · 最高 ${formatKg(maxRaw)} kg`}
+                          {t(
+                            `28 天 均值 ${formatKg(meanRaw)} kg · 最低 ${formatKg(minRaw)} kg · 最高 ${formatKg(maxRaw)} kg`,
+                            `28-day average ${formatKg(meanRaw)} kg · Low ${formatKg(minRaw)} kg · High ${formatKg(maxRaw)} kg`,
+                          )}
                         </Text>
                       ) : null}
-                      <Text variant="muted">圆点是每天最早的体重。虚线是指数平滑，不是另一条均重。</Text>
+                      <Text variant="muted">
+                        {t(
+                          '圆点是每天最早的体重。虚线是指数平滑，不是另一条均重。',
+                          'Dots are the first weight of each day. The dashed line is exponential smoothing, not another average.',
+                        )}
+                      </Text>
                     </Stack>
                   ) : null}
                 </Card>
@@ -164,8 +184,8 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
             aside={
               <Card>
                 <Row justify="between" align="center">
-                  <Text variant="heading">近 7 日明细</Text>
-                  <Text variant="caption">按记账日倒序</Text>
+                  <Text variant="heading">{t('近 7 日明细', 'Daily breakdown')}</Text>
+                  <Text variant="caption">{t('按记账日倒序', 'Newest day first')}</Text>
                 </Row>
                 <Divider />
                 {days.map((day, index) => (
@@ -175,7 +195,7 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
                       <Row justify="between" align="center" gap="sm">
                         <Row gap="xs" align="center">
                           <Text variant="body">{formatMonthDay(day.localDay)}</Text>
-                          <Text variant="caption">{shortWeekday(day.localDay)}</Text>
+                          <Text variant="caption">{shortWeekday(day.localDay, isEn)}</Text>
                         </Row>
                         {day.primary ? (
                           <Text variant="body">
@@ -183,7 +203,7 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
                             {formatClock(day.primary.recordedAt, day.primary.tz)}
                           </Text>
                         ) : (
-                          <Text variant="muted">无记录</Text>
+                          <Text variant="muted">{t('无记录', 'No entry')}</Text>
                         )}
                       </Row>
                       {day.notes.map((note, noteIndex) => (
@@ -203,8 +223,8 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
         )}
 
         <StudioSectionToggle
-          title="4D 跨维相关性洞察与年度 OKR 星图"
-          badge={`训练 ${countedTraining.length} 组`}
+          title={t('4D 跨维相关性洞察与年度 OKR 星图', '4D correlation insights and yearly OKR map')}
+          badge={t(`训练 ${countedTraining.length} 组`, `${countedTraining.length} workout sets`)}
           expanded={studioExpanded}
           onToggle={() => setStudioExpanded((prev) => !prev)}
         />

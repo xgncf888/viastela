@@ -1,5 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
+import { PAST_DAY_EMPTY_TITLE, TODAY_EMPTY_TITLE } from '../src/features/weight/weight-copy';
+
 /**
  * Selectors named after DESIGN §4.2 (arrives with style PR1 #22 / PR3).
  *
@@ -59,16 +61,32 @@ export function typeChip(page: Page, label: '体重' | '训练' | '学习' | '�
 }
 
 /**
- * Today has finished its first load. The weight region shows a record row or an empty state,
- * and no skeleton is still busy. Absence of aria-busy alone is not enough: that attribute
- * is missing during the first second, before the skeleton appears.
+ * Today has finished its first load. The weight region shows a record row (「晨重」, scoped to
+ * `today-records`), the page empty state (`empty-today`) or the grey no-weight line
+ * (`today-weight-missing`), and no skeleton is still busy. Absence of aria-busy alone is not
+ * enough: that attribute is missing during the first second, before the skeleton appears.
+ * The empty states are matched by testID, not copy: before the 04:00 day switch they read
+ * 「这天没有记录」 / 「这天还没有记体重」 instead of 「今天还没有记录」.
  */
 export async function waitForTodayLoaded(page: Page): Promise<void> {
   const loaded = page
+    .getByTestId('today-records')
     .getByText('晨重', { exact: true })
-    .or(page.getByText('今天还没有记录', { exact: true }));
+    .or(page.getByTestId('empty-today'))
+    .or(page.getByTestId('today-weight-missing'));
   await expect(loaded.first()).toBeVisible();
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+}
+
+/**
+ * The 今日 page empty-state title, whichever wording the day switch picks: 「今天还没有记录」
+ * (or "Nothing logged today") from 04:00, 「这天没有记录」 (or "Nothing logged this day") before it.
+ * Scoped to `empty-today`, so it is visible only when the page empty state is shown.
+ */
+export function todayEmptyTitle(page: Page): Locator {
+  const titles = [TODAY_EMPTY_TITLE, PAST_DAY_EMPTY_TITLE, 'Nothing logged today', 'Nothing logged this day'];
+  const pattern = new RegExp(`^(${titles.join('|')})$`);
+  return page.getByTestId('empty-today').getByText(pattern);
 }
 
 /** Bottom tab bar / sidebar nav items. */

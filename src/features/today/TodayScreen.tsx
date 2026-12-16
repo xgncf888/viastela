@@ -17,10 +17,19 @@ import { useRefreshOnFocus } from '@/data/refresh-on-focus';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { openRecordSheet } from '@/features/record/record-sheet-store';
 import { MonthEndNotice } from '@/features/today/MonthEndNotice';
+import { weightLogAction } from '@/features/today/weight-log-action';
 import { useLayoutClass, useShellInset } from '@/ui/chrome';
 import { useStudy } from '@/features/study/StudyProvider';
 import { useTraining } from '@/features/training/TrainingProvider';
-import { averageCaption, excludePending, todayReadout, weighInLabel, weightColumnPhase } from '@/features/weight/weight-copy';
+import {
+  todayNoWeightText,
+  averageCaption,
+  excludePending,
+  todayEmptyView,
+  todayReadout,
+  weighInLabel,
+  weightColumnPhase,
+} from '@/features/weight/weight-copy';
 import { useWeight } from '@/features/weight/WeightProvider';
 import { BrandMark } from '@/ui/BrandMark';
 import { Banner } from '@/ui/Banner';
@@ -101,9 +110,18 @@ export function TodayScreen() {
   const today = recordsOnDay(records, accounting);
   const visibleToday = recordsOnDay(counted, accounting);
   const last = latestRecord(records);
+  const weightAction = weightLogAction(records);
   const trainingToday = trainingSetsOnDay(countedTraining, accounting);
   const studyToday = studyRecordsOnDay(countedStudy, accounting);
-  const readout = todayReadout(ready, today.length);
+  const readout = todayReadout(ready, today.length, beforeSwitch);
+  const emptyView = todayEmptyView({
+    ready,
+    weightTodayCount: today.length,
+    othersReady: training.ready && study.ready,
+    othersFailed: training.loadError !== null || study.loadError !== null,
+    trainingTodayCount: trainingToday.length,
+    studyTodayCount: studyToday.length,
+  });
   const trainingTitle = beforeSwitch
     ? t(`${formatMonthDay(accounting)}的训练`, `${formatMonthDay(accounting)} workout`)
     : t('今天的训练', "Today's workout");
@@ -199,23 +217,31 @@ export function TodayScreen() {
                     ) : null}
                   </Row>
                   <Divider />
-                  {readout.emptyTitle ? (
+                  {emptyView === 'page-empty' && readout.emptyTitle ? (
                     <View testID="empty-today">
                       <EmptyState
                         title={readout.emptyTitle}
                         action={
-                          last ? (
-                            <Button
-                              label={t(`再记 ${formatKg(last.weightKg)} kg`, `Repeat ${formatKg(last.weightKg)} kg`)}
-                              variant="secondary"
-                              onPress={() => openRecordSheet(last.weightKg)}
-                            />
-                          ) : (
-                            <Button label={t('记一笔', 'Log')} variant="secondary" onPress={() => openRecordSheet()} />
-                          )
+                          <Button
+                            label={weightAction.label}
+                            variant="secondary"
+                            onPress={() => openRecordSheet(weightAction.presetKg)}
+                          />
                         }
                       />
                     </View>
+                  ) : null}
+                  {emptyView === 'weight-missing' ? (
+                    <Stack gap="md">
+                      <View testID="today-weight-missing">
+                        <Text variant="muted">{todayNoWeightText(beforeSwitch)}</Text>
+                      </View>
+                      <Button
+                        label={weightAction.label}
+                        variant="secondary"
+                        onPress={() => openRecordSheet(weightAction.presetKg)}
+                      />
+                    </Stack>
                   ) : null}
                   {visibleToday.map((record, index) => {
                     const failed = failedIds.has(record.id);

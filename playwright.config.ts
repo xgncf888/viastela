@@ -34,6 +34,8 @@ export default defineConfig({
   use: {
     ...devices['Desktop Chrome'],
     baseURL: 'http://127.0.0.1:4173',
+    // Same zone on every machine, as on the UTC CI runner: before 04:00 UTC 今日 shows the previous day.
+    timezoneId: 'UTC',
   },
   // Baselines come only from the CI Playwright container (§14). Local PNGs stay out of git.
   snapshotPathTemplate: '{testDir}/__screenshots__/{projectName}/{arg}{ext}',
