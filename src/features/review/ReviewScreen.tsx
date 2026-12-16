@@ -27,7 +27,7 @@ function ReviewTop({ view, onViewChange, failed, refreshing, timeZone, onRetry }
       <Text variant="heading" accessibilityRole="header">
         {t('回顾', 'Review')}
       </Text>
-      <Row justify="between" gap="sm">
+      <Row justify="between" gap="sm" wrap>
         <ChipGroup segmented>
           <Chip label={t('趋势', 'Trend')} selected={view === 'trend'} segmented onPress={() => onViewChange('trend')} />
           <Chip label={t('时间线', 'Timeline')} selected={view === 'timeline'} segmented onPress={() => onViewChange('timeline')} />
