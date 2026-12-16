@@ -45,7 +45,7 @@ export function todayReadout(
   todayCount: number,
   pastDay = false,
 ): { loading: string | null; emptyTitle: string | null } {
-  if (!ready) return { loading: tr(LOADING_TEXT, 'Loading'), emptyTitle: null };
+  if (!ready) return { loading: loadingText(), emptyTitle: null };
   if (todayCount === 0) {
     return {
       loading: null,
