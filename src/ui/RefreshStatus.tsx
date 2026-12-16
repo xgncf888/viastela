@@ -116,6 +116,8 @@ const styles = StyleSheet.create({
   retry: {
     alignItems: 'flex-start',
     justifyContent: 'center',
+    // The lead ends in a normal space after "·", which a block does not draw. This puts that space back.
+    paddingLeft: theme.space.xs,
     marginVertical: -retryBleed,
     minHeight: theme.layout.control,
     minWidth: theme.layout.control,

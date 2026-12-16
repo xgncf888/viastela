@@ -339,10 +339,12 @@ export function ensureRecurringRulesApplied(todayLocalDay: string): {
   const prevIds = new Set(cur.transactions.map((tx) => tx.id));
   const res = materializeDueRecurringRules(cur, todayLocalDay);
   if (res.materializedCount > 0) {
-    writeBookkeepingState(res.state);
+    // Return what was stored: old data with more than KEEP_LATEST chats is trimmed by this write.
+    const written = writeBookkeepingState(res.state);
     for (const tx of res.state.transactions) {
       if (!prevIds.has(tx.id)) enqueueStudioMutation({ kind: 'upsert_tx', tx });
     }
+    return { ...res, state: written };
   }
   return res;
 }
@@ -878,10 +880,11 @@ export function importBatchCsvTransactions(
     ...cur,
     transactions: [...addedList, ...cur.transactions],
   };
-  writeBookkeepingState(next);
+  // Return and broadcast what was stored: old data with more than KEEP_LATEST chats is trimmed by this write.
+  const written = writeBookkeepingState(next);
   for (const tx of addedList) {
     enqueueStudioMutation({ kind: 'upsert_tx', tx });
   }
-  broadcastStateToPartner(next);
-  return { state: next, importedCount: addedList.length };
+  broadcastStateToPartner(written);
+  return { state: written, importedCount: addedList.length };
 }

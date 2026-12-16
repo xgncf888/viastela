@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-import { recordSheetHeading } from './selectors';
+import { recordSheetHeading, todayEmptyTitle } from './selectors';
 import { installApi, signIn, weightRow, type StudyRow, type TrainingRow } from './session';
 
 // Empty states of the record line (Hazel's rules): one EmptyState per surface, testID empty-<module>,
@@ -132,7 +132,7 @@ test.describe('今日 empty-today', () => {
     await expect(page.locator('[aria-busy="true"]').first()).toBeVisible();
     await page.waitForTimeout(1_500);
     await expect(page.getByTestId('empty-today')).toHaveCount(0);
-    await expect(page.getByText('今天还没有记录', { exact: true })).toHaveCount(0);
+    await expect(todayEmptyTitle(page)).toHaveCount(0);
     release();
     await expect(page.getByTestId('empty-today')).toBeVisible();
   });
@@ -143,7 +143,7 @@ test.describe('今日 empty-today', () => {
     await page.goto('/');
     await expect(page.getByText(LOAD_FAILED).first()).toBeVisible();
     await expect(page.getByTestId('empty-today')).toHaveCount(0);
-    await expect(page.getByText('今天还没有记录', { exact: true })).toHaveCount(0);
+    await expect(todayEmptyTitle(page)).toHaveCount(0);
   });
 
   test('English copy', async ({ page }) => {

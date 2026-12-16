@@ -1,6 +1,6 @@
 import { expect, test, type Route } from '@playwright/test';
 
-import { recordSheetHeading, rowRecordButton, typeChip, waitForTodayLoaded } from './selectors';
+import { recordSheetHeading, rowRecordButton, todayEmptyTitle, typeChip, waitForTodayLoaded } from './selectors';
 import { installApi, signIn } from './session';
 
 // G1: from Today, log weight, one training set, and one study record in under three minutes.
@@ -39,7 +39,7 @@ test('G1 logs weight, a training set, and a study record from Today within 180s'
   });
   await page.goto('/');
   await waitForTodayLoaded(page);
-  await expect(page.getByText('今天还没有记录', { exact: true })).toBeVisible();
+  await expect(todayEmptyTitle(page)).toBeVisible();
   await page.clock.pauseAt(`${day}T08:01:00.000Z`);
 
   const started = Date.now();
