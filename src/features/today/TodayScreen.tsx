@@ -51,6 +51,7 @@ import { useLoadGate } from '@/ui/use-load-gate';
 import { StudioLoadingFallback, StudioSectionToggle } from '@/ui/WorkbenchPills';
 import { lazyStudio } from '@/features/shell/lazy-studio';
 
+const LazyTodayPomodoroCard = lazyStudio((mod) => mod.TodayPomodoroCard, { silent: true });
 const LazyTodayStudioPanel = lazyStudio((mod) => mod.TodayStudioPanel, { silent: true });
 
 function shortWeekday(localDay: string, isEn: boolean): string {
@@ -385,6 +386,14 @@ export function TodayScreen() {
               );
             })
           : null}
+
+        <Suspense fallback={null}>
+          <LazyTodayPomodoroCard
+            accountingDay={accounting}
+            recentTopics={study.recentTopics}
+            onSaveStudy={(input) => study.saveRecord(input)}
+          />
+        </Suspense>
 
         <StudioSectionToggle
           title={t('工作室', 'Studio')}

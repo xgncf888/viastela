@@ -20,6 +20,7 @@ import {
 } from '@/core/bookkeeping';
 import { createId } from '@/core/id';
 import { computeLocalDay, currentTimeZone } from '@/core/local-day';
+import { POMODORO_PRESETS, startPomodoroFocus } from '@/core/pomodoro';
 import {
   computeMinuteFromPointerRatio,
   formatMinuteOfDay,
@@ -35,7 +36,7 @@ import {
 } from '@/data/bookkeeping';
 import { recordPledgeReward } from '@/data/life-gamification';
 import { ensureStudioSyncRegistered } from '@/data/studio-sync-registry';
-import { addTimeBlock } from '@/data/time-block-tracker';
+import { addTimeBlock, readActiveTimer, writeActiveTimer } from '@/data/time-block-tracker';
 import { saveJournal } from '@/data/timeline';
 import { Button } from '@/ui/Button';
 import { Chip } from '@/ui/Chip';
@@ -367,6 +368,34 @@ export default function RecordStudioTabs({
 
   return (
     <Stack gap="ms">
+      <Stack gap="xs">
+        <Text variant="caption" tone="muted">
+          一键开启番茄倒计时（开启后在今日页实时跳秒，到点自动写入时间块与学习记录）
+        </Text>
+        <Row gap="xs" wrap>
+          {POMODORO_PRESETS.map((preset) => (
+            <CockpitPillButton
+              key={preset.id}
+              label={`🍅 ${preset.labelZh}`}
+              onPress={() => {
+                const focusTitle = blockBody.trim() || '番茄专注';
+                const next = startPomodoroFocus(readActiveTimer(), {
+                  focusMinutes: preset.focusMinutes,
+                  shortBreakMinutes: preset.shortBreakMinutes,
+                  longBreakMinutes: preset.longBreakMinutes,
+                  title: focusTitle,
+                  category: 'study',
+                  localDay: accountingDay,
+                  nowMs: Date.now(),
+                });
+                writeActiveTimer(next);
+                showToast({ text: `🍅 已开启 ${preset.focusMinutes} 分钟专注：${focusTitle}` });
+                onSaved();
+              }}
+            />
+          ))}
+        </Row>
+      </Stack>
       <Row justify="between" align="center" wrap>
         <Text variant="heading">1 分钟时间块快切</Text>
         <TagChip

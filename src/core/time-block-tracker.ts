@@ -23,6 +23,10 @@ export type MasteryGoal = {
   createdAt: string;
 };
 
+export type TimerMode = 'stopwatch' | 'pomodoro';
+
+export type PomodoroPhase = 'focus' | 'short-break' | 'long-break';
+
 export type ActiveTimerSession = {
   isRunning: boolean;
   startedAtMs: number | null;
@@ -30,6 +34,14 @@ export type ActiveTimerSession = {
   category: TimeBlockCategory;
   title: string;
   goalId: string | null;
+  mode?: TimerMode;
+  phase?: PomodoroPhase;
+  targetSeconds?: number;
+  focusMinutes?: number;
+  shortBreakMinutes?: number;
+  longBreakMinutes?: number;
+  completedPomodorosToday?: number;
+  pomodoroDay?: string | null;
 };
 
 export type HourSliceSegment = {

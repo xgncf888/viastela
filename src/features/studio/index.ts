@@ -12,6 +12,7 @@ export { LedgerScreen } from '@/features/ledger/LedgerScreen';
 export { StudyScreen } from '@/features/study/StudyScreen';
 export { BrowserScreen } from '@/features/browser/BrowserScreen';
 export { FitnessScreen } from '@/features/fitness/FitnessScreen';
+export { default as TodayPomodoroCard } from '@/features/today/TodayPomodoroCard';
 export { default as TodayStudioPanel } from '@/features/today/TodayStudioPanel';
 export { default as AssetsStudioPanel } from '@/features/assets/AssetsStudioPanel';
 export { default as TrendStudioPanel } from '@/features/trend/TrendStudioPanel';
