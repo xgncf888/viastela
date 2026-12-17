@@ -129,7 +129,7 @@ export function TrendScreen({ review }: { review?: ReviewSlot } = {}) {
                 <AverageHeadline records={counted} endDay={endDay} />
                 <Card>
                   <Row justify="between" align="center" gap="sm" wrap>
-                    <Text variant="heading">{t('近 28 天走势', 'Last 28 days')}</Text>
+                    <Text variant="heading" testID="trend-card-title">{t('近 28 天走势', 'Last 28 days')}</Text>
                     <Text variant="caption">{`${startLabel} — ${endLabel}`}</Text>
                   </Row>
                   <Divider />

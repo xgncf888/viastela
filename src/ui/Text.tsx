@@ -84,6 +84,7 @@ export function Text({
   accessible,
   role,
   numberOfLines,
+  testID,
   'aria-hidden': ariaHidden,
 }: {
   children: React.ReactNode;
@@ -99,6 +100,7 @@ export function Text({
   accessible?: boolean;
   role?: 'status' | 'alert';
   numberOfLines?: number;
+  testID?: string;
   'aria-hidden'?: boolean;
 }) {
   const theme = useTheme();
@@ -126,6 +128,7 @@ export function Text({
       accessible={accessible}
       role={role}
       numberOfLines={numberOfLines}
+      testID={testID}
       aria-hidden={ariaHidden}
       maxFontSizeMultiplier={maxFontSizeMultiplierFor(variant)}
       style={[
