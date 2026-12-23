@@ -118,3 +118,9 @@ jobs:
         run: deno check --config supabase/functions/deno.json supabase/functions/reminders/index.ts
       - name: deno test reminders
         run: deno test --config supabase/functions/deno.json --allow-read supabase/functions/reminders
+      - name: deno check delete-account
+        run: deno check --config supabase/functions/deno.json supabase/functions/delete-account/index.ts
+      # The handler's behaviour is covered by the Jest suite src/core/delete-account.test.ts (verify job).
+      # delete-account has no Deno test files yet; --permit-no-files keeps this step green until some are added.
+      - name: deno test delete-account
+        run: deno test --config supabase/functions/deno.json --allow-read --permit-no-files supabase/functions/delete-account

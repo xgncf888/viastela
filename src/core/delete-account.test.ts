@@ -492,3 +492,115 @@ function decodeBase64Url(value: string): string {
   const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
   return new TextDecoder().decode(bytes);
 }
+
+// G7: no usable sign-in in amr is reauth_required and deletes nobody.
+test('G7: a missing amr, an empty amr, and an amr with only token_refresh are each 403 reauth_required without deleting', async () => {
+  const cases: [string, unknown][] = [
+    ['no amr', undefined],
+    ['amr = []', []],
+    ['amr only token_refresh', [{ method: 'token_refresh', timestamp: Math.floor(nowMs / 1000) }]],
+  ];
+  for (const [name, amr] of cases) {
+    const { dependencies, deleted } = deps({
+      async getUser() {
+        return { id: caller, amr };
+      },
+    });
+    const response = await handleDeleteAccount(
+      request({ Authorization: 'Bearer caller-token', Origin: deleteAccountProductionOrigin }),
+      dependencies,
+    );
+    expect({ name, status: response.status, body: await response.json(), deleted }).toEqual({
+      name,
+      status: 403,
+      body: { error: 'reauth_required' },
+      deleted: [],
+    });
+  }
+});
+
+// G8: deleteUser failing is a generic 500; the internal error text never reaches the caller.
+test('G8: deleteUser throwing is 500 delete_failed and does not leak the internal error', async () => {
+  const internal = 'INTERNAL-DETAIL-duplicate key value violates constraint users_pkey';
+  const { dependencies, deleted } = deps({
+    async deleteUser() {
+      throw new Error(internal);
+    },
+  });
+  let response!: Response;
+  const logs = await captureLogs(async () => {
+    response = await handleDeleteAccount(
+      request({ Authorization: 'Bearer caller-token', Origin: deleteAccountProductionOrigin }),
+      dependencies,
+    );
+  });
+  expect(response.status).toBe(500);
+  const text = await response.text();
+  expect(JSON.parse(text)).toEqual({ error: 'delete_failed' });
+  expect(text).not.toContain('INTERNAL-DETAIL');
+  expect(text).not.toContain('users_pkey');
+  expect(logs).not.toContain('INTERNAL-DETAIL');
+  expect(deleted).toEqual([]);
+});
+
+// G9: error responses for an allowed Origin carry that Origin in ACAO and vary: Origin; GET and PUT are 405.
+test('G9: error responses with an allowed Origin carry the matching ACAO and vary: Origin', async () => {
+  const origin = deleteAccountProductionOrigin;
+  const check = (response: Response) => {
+    expect(response.headers.get('access-control-allow-origin')).toBe(origin);
+    expect((response.headers.get('vary') ?? '').split(',').map((v) => v.trim())).toContain('Origin');
+  };
+
+  const unauthorized = await handleDeleteAccount(request({ Origin: origin }), deps().dependencies);
+  expect(unauthorized.status).toBe(401);
+  check(unauthorized);
+
+  const stale = deps({
+    async getUser() {
+      return { id: caller, amr: staleAmr() };
+    },
+  });
+  const reauth = await handleDeleteAccount(request({ Authorization: 'Bearer caller-token', Origin: origin }), stale.dependencies);
+  expect(reauth.status).toBe(403);
+  check(reauth);
+
+  const failing = deps({
+    async deleteUser() {
+      throw new Error('boom');
+    },
+  });
+  const failed = await handleDeleteAccount(request({ Authorization: 'Bearer caller-token', Origin: origin }), failing.dependencies);
+  expect(failed.status).toBe(500);
+  check(failed);
+
+  for (const method of ['GET', 'PUT']) {
+    const response = await handleDeleteAccount(
+      new Request('https://example.test/delete-account', {
+        method,
+        headers: { Authorization: 'Bearer caller-token', Origin: origin },
+      }),
+      deps().dependencies,
+    );
+    expect(response.status).toBe(405);
+    check(response);
+  }
+});
+
+test('G9: GET and PUT are 405 method_not_allowed and delete nobody', async () => {
+  for (const method of ['GET', 'PUT']) {
+    const { dependencies, deleted } = deps();
+    const response = await handleDeleteAccount(
+      new Request('https://example.test/delete-account', {
+        method,
+        headers: { Authorization: 'Bearer caller-token' },
+      }),
+      dependencies,
+    );
+    expect({ method, status: response.status, body: await response.json(), deleted }).toEqual({
+      method,
+      status: 405,
+      body: { error: 'method_not_allowed' },
+      deleted: [],
+    });
+  }
+});

@@ -96,7 +96,7 @@ $$;
 grant usage on schema tests to anon, authenticated;
 grant execute on function tests.deny_all(text[]) to anon, authenticated;
 
-select plan(109);
+select plan(139);
 
 do $$
 declare
@@ -1408,6 +1408,339 @@ select is(
   ]),
   36::bigint,
   'anon cannot read or write any of the nine asset tables'
+);
+
+
+-- Added by the CI coverage pass: assign_auth_user_id behaviour and soft-delete updates.
+reset role;
+do $$
+begin
+  perform set_config(
+    'request.jwt.claims',
+    json_build_object('sub', current_setting('tests.user_b'), 'role', 'authenticated')::text,
+    true
+  );
+  perform set_config('request.jwt.claim.sub', current_setting('tests.user_b'), true);
+end $$;
+set local role authenticated;
+
+-- assign_auth_user_id on the six asset tables: insert stores auth.uid(), update keeps the original user_id.
+select lives_ok(
+  $$
+    insert into public.asset_accounts (id, name, currency, user_id)
+    values ('9a000000-0000-4000-8000-000000000001', 'B test account', 'USD', current_setting('tests.user_a')::uuid)
+  $$,
+  'user B can insert asset account while submitting user A user_id'
+);
+
+select is(
+  (select user_id::text from public.asset_accounts where id = '9a000000-0000-4000-8000-000000000001'),
+  current_setting('tests.user_b'),
+  'asset account insert stores auth.uid() (user B), not the submitted user A'
+);
+select lives_ok(
+  $$
+    do $body$
+    declare
+      affected integer;
+    begin
+      update public.asset_accounts
+      set user_id = current_setting('tests.user_a')::uuid,
+          name = 'B renamed'
+      where id = '9a000000-0000-4000-8000-000000000001';
+      get diagnostics affected = row_count;
+      if affected is distinct from 1 then
+        raise exception 'updated % rows, expected 1', affected;
+      end if;
+    end
+    $body$;
+  $$,
+  'user B can update their own asset account while submitting user A user_id'
+);
+
+select is(
+  (select user_id::text from public.asset_accounts where id = '9a000000-0000-4000-8000-000000000001'),
+  current_setting('tests.user_b'),
+  'asset account update keeps the original user_id (user B)'
+);
+select lives_ok(
+  $$
+    insert into public.account_balances (id, account_id, amount, recorded_at, tz, local_day, user_id)
+    values ('9b000000-0000-4000-8000-000000000001', '9a000000-0000-4000-8000-000000000001', 10, timestamptz '2026-10-27 08:00:00+00', 'Asia/Singapore', date '2026-10-27', current_setting('tests.user_a')::uuid)
+  $$,
+  'user B can insert account balance while submitting user A user_id'
+);
+
+select is(
+  (select user_id::text from public.account_balances where id = '9b000000-0000-4000-8000-000000000001'),
+  current_setting('tests.user_b'),
+  'account balance insert stores auth.uid() (user B), not the submitted user A'
+);
+select lives_ok(
+  $$
+    do $body$
+    declare
+      affected integer;
+    begin
+      update public.account_balances
+      set user_id = current_setting('tests.user_a')::uuid,
+          amount = 11
+      where id = '9b000000-0000-4000-8000-000000000001';
+      get diagnostics affected = row_count;
+      if affected is distinct from 1 then
+        raise exception 'updated % rows, expected 1', affected;
+      end if;
+    end
+    $body$;
+  $$,
+  'user B can update their own account balance while submitting user A user_id'
+);
+
+select is(
+  (select user_id::text from public.account_balances where id = '9b000000-0000-4000-8000-000000000001'),
+  current_setting('tests.user_b'),
+  'account balance update keeps the original user_id (user B)'
+);
+select lives_ok(
+  $$
+    insert into public.holdings (id, account_id, symbol, quantity, user_id)
+    values ('9c000000-0000-4000-8000-000000000001', '9a000000-0000-4000-8000-000000000001', 'ZZ', 1, current_setting('tests.user_a')::uuid)
+  $$,
+  'user B can insert holding while submitting user A user_id'
+);
+
+select is(
+  (select user_id::text from public.holdings where id = '9c000000-0000-4000-8000-000000000001'),
+  current_setting('tests.user_b'),
+  'holding insert stores auth.uid() (user B), not the submitted user A'
+);
+select lives_ok(
+  $$
+    do $body$
+    declare
+      affected integer;
+    begin
+      update public.holdings
+      set user_id = current_setting('tests.user_a')::uuid,
+          quantity = 2
+      where id = '9c000000-0000-4000-8000-000000000001';
+      get diagnostics affected = row_count;
+      if affected is distinct from 1 then
+        raise exception 'updated % rows, expected 1', affected;
+      end if;
+    end
+    $body$;
+  $$,
+  'user B can update their own holding while submitting user A user_id'
+);
+
+select is(
+  (select user_id::text from public.holdings where id = '9c000000-0000-4000-8000-000000000001'),
+  current_setting('tests.user_b'),
+  'holding update keeps the original user_id (user B)'
+);
+select lives_ok(
+  $$
+    insert into public.net_worth_goals (id, target_usd, user_id)
+    values ('9d000000-0000-4000-8000-000000000001', 100, current_setting('tests.user_a')::uuid)
+  $$,
+  'user B can insert net worth goal while submitting user A user_id'
+);
+
+select is(
+  (select user_id::text from public.net_worth_goals where id = '9d000000-0000-4000-8000-000000000001'),
+  current_setting('tests.user_b'),
+  'net worth goal insert stores auth.uid() (user B), not the submitted user A'
+);
+select lives_ok(
+  $$
+    do $body$
+    declare
+      affected integer;
+    begin
+      update public.net_worth_goals
+      set user_id = current_setting('tests.user_a')::uuid,
+          target_usd = 200
+      where id = '9d000000-0000-4000-8000-000000000001';
+      get diagnostics affected = row_count;
+      if affected is distinct from 1 then
+        raise exception 'updated % rows, expected 1', affected;
+      end if;
+    end
+    $body$;
+  $$,
+  'user B can update their own net worth goal while submitting user A user_id'
+);
+
+select is(
+  (select user_id::text from public.net_worth_goals where id = '9d000000-0000-4000-8000-000000000001'),
+  current_setting('tests.user_b'),
+  'net worth goal update keeps the original user_id (user B)'
+);
+select lives_ok(
+  $$
+    insert into public.projection_assumptions (id, start_usd, start_month, monthly_net_usd, user_id)
+    values ('9e000000-0000-4000-8000-000000000001', 0, date '2026-10-01', 10, current_setting('tests.user_a')::uuid)
+  $$,
+  'user B can insert projection assumptions while submitting user A user_id'
+);
+
+select is(
+  (select user_id::text from public.projection_assumptions where id = '9e000000-0000-4000-8000-000000000001'),
+  current_setting('tests.user_b'),
+  'projection assumptions insert stores auth.uid() (user B), not the submitted user A'
+);
+select lives_ok(
+  $$
+    do $body$
+    declare
+      affected integer;
+    begin
+      update public.projection_assumptions
+      set user_id = current_setting('tests.user_a')::uuid,
+          start_usd = 5
+      where id = '9e000000-0000-4000-8000-000000000001';
+      get diagnostics affected = row_count;
+      if affected is distinct from 1 then
+        raise exception 'updated % rows, expected 1', affected;
+      end if;
+    end
+    $body$;
+  $$,
+  'user B can update their own projection assumptions while submitting user A user_id'
+);
+
+select is(
+  (select user_id::text from public.projection_assumptions where id = '9e000000-0000-4000-8000-000000000001'),
+  current_setting('tests.user_b'),
+  'projection assumptions update keeps the original user_id (user B)'
+);
+select lives_ok(
+  $$
+    insert into public.net_worth_snapshots (local_day, tz, total_usd, cash_usd, securities_usd, as_of, user_id)
+    values (date '2026-10-27', 'Asia/Singapore', 10, 10, 0, timestamptz '2026-10-27 08:00:00+00', current_setting('tests.user_a')::uuid)
+  $$,
+  'user B can insert net worth snapshot while submitting user A user_id'
+);
+
+select is(
+  (select user_id::text from public.net_worth_snapshots where local_day = date '2026-10-27'),
+  current_setting('tests.user_b'),
+  'net worth snapshot insert stores auth.uid() (user B), not the submitted user A'
+);
+select lives_ok(
+  $$
+    do $body$
+    declare
+      affected integer;
+    begin
+      update public.net_worth_snapshots
+      set user_id = current_setting('tests.user_a')::uuid,
+          total_usd = 20
+      where local_day = date '2026-10-27';
+      get diagnostics affected = row_count;
+      if affected is distinct from 1 then
+        raise exception 'updated % rows, expected 1', affected;
+      end if;
+    end
+    $body$;
+  $$,
+  'user B can update their own net worth snapshot while submitting user A user_id'
+);
+
+select is(
+  (select user_id::text from public.net_worth_snapshots where local_day = date '2026-10-27'),
+  current_setting('tests.user_b'),
+  'net worth snapshot update keeps the original user_id (user B)'
+);
+
+-- Soft delete: updating an already soft-deleted row fails with record deleted.
+select lives_ok(
+  $$
+    do $body$
+    declare
+      affected integer;
+    begin
+      update public.account_balances
+      set deleted_at = now()
+      where id = '9b000000-0000-4000-8000-000000000001';
+      get diagnostics affected = row_count;
+      if affected is distinct from 1 then
+        raise exception 'updated % rows, expected 1', affected;
+      end if;
+    end
+    $body$;
+  $$,
+  'user B can soft-delete their own account balance'
+);
+
+select throws_ok(
+  $$
+    update public.account_balances
+    set amount = 12
+    where id = '9b000000-0000-4000-8000-000000000001'
+  $$,
+  'P0001',
+  'record deleted',
+  'updating a soft-deleted account balance raises record deleted'
+);
+select lives_ok(
+  $$
+    do $body$
+    declare
+      affected integer;
+    begin
+      update public.net_worth_goals
+      set deleted_at = now()
+      where id = '9d000000-0000-4000-8000-000000000001';
+      get diagnostics affected = row_count;
+      if affected is distinct from 1 then
+        raise exception 'updated % rows, expected 1', affected;
+      end if;
+    end
+    $body$;
+  $$,
+  'user B can soft-delete their own net worth goal'
+);
+
+select throws_ok(
+  $$
+    update public.net_worth_goals
+    set target_usd = 300
+    where id = '9d000000-0000-4000-8000-000000000001'
+  $$,
+  'P0001',
+  'record deleted',
+  'updating a soft-deleted net worth goal raises record deleted'
+);
+select lives_ok(
+  $$
+    do $body$
+    declare
+      affected integer;
+    begin
+      update public.projection_assumptions
+      set deleted_at = now()
+      where id = '9e000000-0000-4000-8000-000000000001';
+      get diagnostics affected = row_count;
+      if affected is distinct from 1 then
+        raise exception 'updated % rows, expected 1', affected;
+      end if;
+    end
+    $body$;
+  $$,
+  'user B can soft-delete their own projection assumptions'
+);
+
+select throws_ok(
+  $$
+    update public.projection_assumptions
+    set start_usd = 6
+    where id = '9e000000-0000-4000-8000-000000000001'
+  $$,
+  'P0001',
+  'record deleted',
+  'updating a soft-deleted projection assumptions raises record deleted'
 );
 
 select * from finish();

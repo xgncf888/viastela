@@ -414,3 +414,58 @@ function rgba(hex: string): string {
   const blue = Number.parseInt(value.slice(4, 6), 16);
   return `rgba(${red},${green},${blue},1.00)`;
 }
+
+/**
+ * #84: on native, the decorative trend legend key is wrapped so screen readers skip it.
+ * Jest renders through react-native-web, which drops accessibilityElementsHidden and
+ * importantForAccessibility from the DOM, so read them from the View's React props instead.
+ */
+type ShimNode = { nodeType: number; textContent: string; childNodes: ShimNode[]; children: ShimNode[]; parentNode: ShimNode | null };
+type Fiber = { return: Fiber | null; memoizedProps: Record<string, unknown> | null };
+
+function walkShim(node: ShimNode, out: ShimNode[] = []): ShimNode[] {
+  out.push(node);
+  for (const child of node.childNodes ?? []) walkShim(child, out);
+  return out;
+}
+
+function fiberOf(node: ShimNode): Fiber | null {
+  const key = Object.keys(node).find((k) => k.startsWith('__reactFiber'));
+  return key ? ((node as unknown as Record<string, Fiber>)[key] ?? null) : null;
+}
+
+/** The legend key is the element right before the trend legend label. */
+function trendLegendKey(container: ShimNode, label: string): ShimNode {
+  const text = walkShim(container).find(
+    (node) => node.nodeType === 1 && node.children.length === 0 && node.textContent === label,
+  );
+  const key = text?.parentNode?.children[0];
+  if (!key || key === text) throw new Error('trend legend key not found');
+  return key;
+}
+
+function trendChart(label: string): ShimNode {
+  return mount(
+    createElement(LineChart, {
+      points: [
+        { id: 'a', position: 0, raw: 71.2, trend: 71.5 },
+        { id: 'b', position: 1, raw: 72.6, trend: 72 },
+      ],
+      startLabel: '10/01',
+      endLabel: '10/28',
+      rawLabel: '每日晨重',
+      trendLabel: label,
+      accessibilityLabel: '近 28 日体重',
+    }),
+  ) as unknown as ShimNode;
+}
+
+test('native: the trend legend key is hidden from screen readers', () => {
+  Platform.OS = 'ios';
+  const key = trendLegendKey(trendChart('平滑趋势'), '平滑趋势');
+  // Host element -> the react-native-web View that rendered it.
+  const view = fiberOf(key)?.return;
+  expect(view).toBeTruthy();
+  expect(view?.memoizedProps?.accessibilityElementsHidden).toBe(true);
+  expect(view?.memoizedProps?.importantForAccessibility).toBe('no-hide-descendants');
+});

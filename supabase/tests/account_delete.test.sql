@@ -146,7 +146,7 @@ begin
 end;
 $$;
 
-select plan(81);
+select plan(123);
 
 do $$
 declare
@@ -628,6 +628,201 @@ select is(
   'user A asset events exist before delete'
 );
 
+
+-- G4: the 7 Studio tables cascade when the auth user is deleted.
+reset role;
+do $$
+begin
+  perform set_config(
+    'request.jwt.claims',
+    json_build_object('sub', current_setting('tests.user_a'), 'role', 'authenticated')::text,
+    true
+  );
+  perform set_config('request.jwt.claim.sub', current_setting('tests.user_a'), true);
+end $$;
+set local role authenticated;
+select lives_ok(
+  $$
+    insert into public.ledger_transactions (user_id, id, kind, amount_cny, category_id, account_id, note, local_day, owner)
+    values (current_setting('tests.user_a')::uuid, 'tx-a-coffee', 'expense', 18.50, 'dining', 'cash', '咖啡', date '2026-10-29', 'me')
+  $$,
+  'user A can insert a ledger_transactions row'
+);
+select lives_ok(
+  $$
+    insert into public.ledger_settings (user_id, monthly_budget_cny, currency_symbol)
+    values (current_setting('tests.user_a')::uuid, 2800, '¥')
+  $$,
+  'user A can insert a ledger_settings row'
+);
+select lives_ok(
+  $$
+    insert into public.time_blocks (user_id, id, local_day, start_minute, end_minute, duration_minutes, category, title, note)
+    values (current_setting('tests.user_a')::uuid, 'block-a-english', date '2026-10-29', 480, 540, 60, 'study', '英语听力练习', '晨间听力')
+  $$,
+  'user A can insert a time_blocks row'
+);
+select lives_ok(
+  $$
+    insert into public.mastery_goals (user_id, id, title, category, target_hours, daily_target_minutes, prior_hours)
+    values (current_setting('tests.user_a')::uuid, 'goal-a-guitar', '吉他基础练习', 'life', 100, 30, 0)
+  $$,
+  'user A can insert a mastery_goals row'
+);
+select lives_ok(
+  $$
+    insert into public.life_milestones (user_id, id, title, target_date, category, recurring_annual, prep_note)
+    values (current_setting('tests.user_a')::uuid, 'ms-a-checkup', '年度体检', date '2027-03-15', 'life', true, '提前预约')
+  $$,
+  'user A can insert a life_milestones row'
+);
+select lives_ok(
+  $$
+    insert into public.okr_objectives (user_id, id, period, title, category, confidence, key_results)
+    values (current_setting('tests.user_a')::uuid, 'okr-a-strength', '2026-Q4', '每周完成三次力量训练', 'health', 7, '[]'::jsonb)
+  $$,
+  'user A can insert a okr_objectives row'
+);
+select lives_ok(
+  $$
+    insert into public.habit_checkins (user_id, id, title, category, weekly_target_days, completed_days)
+    values (current_setting('tests.user_a')::uuid, 'habit-a-water', '喝水打卡', 'health', 7, '{{}}'::text[])
+  $$,
+  'user A can insert a habit_checkins row'
+);
+reset role;
+do $$
+begin
+  perform set_config(
+    'request.jwt.claims',
+    json_build_object('sub', current_setting('tests.user_b'), 'role', 'authenticated')::text,
+    true
+  );
+  perform set_config('request.jwt.claim.sub', current_setting('tests.user_b'), true);
+end $$;
+set local role authenticated;
+select lives_ok(
+  $$
+    insert into public.ledger_transactions (user_id, id, kind, amount_cny, category_id, account_id, note, local_day, owner)
+    values (current_setting('tests.user_b')::uuid, 'tx-b-coffee', 'expense', 18.50, 'dining', 'cash', '咖啡', date '2026-10-29', 'me')
+  $$,
+  'user B can insert a ledger_transactions row'
+);
+select lives_ok(
+  $$
+    insert into public.ledger_settings (user_id, monthly_budget_cny, currency_symbol)
+    values (current_setting('tests.user_b')::uuid, 2800, '¥')
+  $$,
+  'user B can insert a ledger_settings row'
+);
+select lives_ok(
+  $$
+    insert into public.time_blocks (user_id, id, local_day, start_minute, end_minute, duration_minutes, category, title, note)
+    values (current_setting('tests.user_b')::uuid, 'block-b-english', date '2026-10-29', 480, 540, 60, 'study', '英语听力练习', '晨间听力')
+  $$,
+  'user B can insert a time_blocks row'
+);
+select lives_ok(
+  $$
+    insert into public.mastery_goals (user_id, id, title, category, target_hours, daily_target_minutes, prior_hours)
+    values (current_setting('tests.user_b')::uuid, 'goal-b-guitar', '吉他基础练习', 'life', 100, 30, 0)
+  $$,
+  'user B can insert a mastery_goals row'
+);
+select lives_ok(
+  $$
+    insert into public.life_milestones (user_id, id, title, target_date, category, recurring_annual, prep_note)
+    values (current_setting('tests.user_b')::uuid, 'ms-b-checkup', '年度体检', date '2027-03-15', 'life', true, '提前预约')
+  $$,
+  'user B can insert a life_milestones row'
+);
+select lives_ok(
+  $$
+    insert into public.okr_objectives (user_id, id, period, title, category, confidence, key_results)
+    values (current_setting('tests.user_b')::uuid, 'okr-b-strength', '2026-Q4', '每周完成三次力量训练', 'health', 7, '[]'::jsonb)
+  $$,
+  'user B can insert a okr_objectives row'
+);
+select lives_ok(
+  $$
+    insert into public.habit_checkins (user_id, id, title, category, weekly_target_days, completed_days)
+    values (current_setting('tests.user_b')::uuid, 'habit-b-water', '喝水打卡', 'health', 7, '{{}}'::text[])
+  $$,
+  'user B can insert a habit_checkins row'
+);
+reset role;
+
+select is(
+  (select count(*) from public.ledger_transactions where user_id = current_setting('tests.user_a')::uuid),
+  1::bigint,
+  'user A has a ledger_transactions row before delete'
+);
+select is(
+  (select count(*) from public.ledger_transactions where user_id = current_setting('tests.user_b')::uuid),
+  1::bigint,
+  'user B has a ledger_transactions row before delete'
+);
+select is(
+  (select count(*) from public.ledger_settings where user_id = current_setting('tests.user_a')::uuid),
+  1::bigint,
+  'user A has a ledger_settings row before delete'
+);
+select is(
+  (select count(*) from public.ledger_settings where user_id = current_setting('tests.user_b')::uuid),
+  1::bigint,
+  'user B has a ledger_settings row before delete'
+);
+select is(
+  (select count(*) from public.time_blocks where user_id = current_setting('tests.user_a')::uuid),
+  1::bigint,
+  'user A has a time_blocks row before delete'
+);
+select is(
+  (select count(*) from public.time_blocks where user_id = current_setting('tests.user_b')::uuid),
+  1::bigint,
+  'user B has a time_blocks row before delete'
+);
+select is(
+  (select count(*) from public.mastery_goals where user_id = current_setting('tests.user_a')::uuid),
+  1::bigint,
+  'user A has a mastery_goals row before delete'
+);
+select is(
+  (select count(*) from public.mastery_goals where user_id = current_setting('tests.user_b')::uuid),
+  1::bigint,
+  'user B has a mastery_goals row before delete'
+);
+select is(
+  (select count(*) from public.life_milestones where user_id = current_setting('tests.user_a')::uuid),
+  1::bigint,
+  'user A has a life_milestones row before delete'
+);
+select is(
+  (select count(*) from public.life_milestones where user_id = current_setting('tests.user_b')::uuid),
+  1::bigint,
+  'user B has a life_milestones row before delete'
+);
+select is(
+  (select count(*) from public.okr_objectives where user_id = current_setting('tests.user_a')::uuid),
+  1::bigint,
+  'user A has a okr_objectives row before delete'
+);
+select is(
+  (select count(*) from public.okr_objectives where user_id = current_setting('tests.user_b')::uuid),
+  1::bigint,
+  'user B has a okr_objectives row before delete'
+);
+select is(
+  (select count(*) from public.habit_checkins where user_id = current_setting('tests.user_a')::uuid),
+  1::bigint,
+  'user A has a habit_checkins row before delete'
+);
+select is(
+  (select count(*) from public.habit_checkins where user_id = current_setting('tests.user_b')::uuid),
+  1::bigint,
+  'user B has a habit_checkins row before delete'
+);
+
 select lives_ok(
   $$delete from auth.users where id = current_setting('tests.user_a')::uuid$$,
   'deleting the auth user removes that account'
@@ -831,6 +1026,78 @@ select is(
   (select count(*) from auth.users where id = current_setting('tests.user_b')::uuid),
   1::bigint,
   'the other auth user remains'
+);
+
+-- G4: after A is deleted, each Studio table has no row for A and B's row is unchanged.
+select is(
+  (select count(*) from public.ledger_transactions where user_id = current_setting('tests.user_a')::uuid),
+  0::bigint,
+  'user A ledger_transactions rows are gone after the account is deleted'
+);
+select is(
+  (select count(*) from public.ledger_transactions where user_id = current_setting('tests.user_b')::uuid),
+  1::bigint,
+  'user B ledger_transactions row is unchanged after user A is deleted'
+);
+select is(
+  (select count(*) from public.ledger_settings where user_id = current_setting('tests.user_a')::uuid),
+  0::bigint,
+  'user A ledger_settings rows are gone after the account is deleted'
+);
+select is(
+  (select count(*) from public.ledger_settings where user_id = current_setting('tests.user_b')::uuid),
+  1::bigint,
+  'user B ledger_settings row is unchanged after user A is deleted'
+);
+select is(
+  (select count(*) from public.time_blocks where user_id = current_setting('tests.user_a')::uuid),
+  0::bigint,
+  'user A time_blocks rows are gone after the account is deleted'
+);
+select is(
+  (select count(*) from public.time_blocks where user_id = current_setting('tests.user_b')::uuid),
+  1::bigint,
+  'user B time_blocks row is unchanged after user A is deleted'
+);
+select is(
+  (select count(*) from public.mastery_goals where user_id = current_setting('tests.user_a')::uuid),
+  0::bigint,
+  'user A mastery_goals rows are gone after the account is deleted'
+);
+select is(
+  (select count(*) from public.mastery_goals where user_id = current_setting('tests.user_b')::uuid),
+  1::bigint,
+  'user B mastery_goals row is unchanged after user A is deleted'
+);
+select is(
+  (select count(*) from public.life_milestones where user_id = current_setting('tests.user_a')::uuid),
+  0::bigint,
+  'user A life_milestones rows are gone after the account is deleted'
+);
+select is(
+  (select count(*) from public.life_milestones where user_id = current_setting('tests.user_b')::uuid),
+  1::bigint,
+  'user B life_milestones row is unchanged after user A is deleted'
+);
+select is(
+  (select count(*) from public.okr_objectives where user_id = current_setting('tests.user_a')::uuid),
+  0::bigint,
+  'user A okr_objectives rows are gone after the account is deleted'
+);
+select is(
+  (select count(*) from public.okr_objectives where user_id = current_setting('tests.user_b')::uuid),
+  1::bigint,
+  'user B okr_objectives row is unchanged after user A is deleted'
+);
+select is(
+  (select count(*) from public.habit_checkins where user_id = current_setting('tests.user_a')::uuid),
+  0::bigint,
+  'user A habit_checkins rows are gone after the account is deleted'
+);
+select is(
+  (select count(*) from public.habit_checkins where user_id = current_setting('tests.user_b')::uuid),
+  1::bigint,
+  'user B habit_checkins row is unchanged after user A is deleted'
 );
 
 select * from finish();
