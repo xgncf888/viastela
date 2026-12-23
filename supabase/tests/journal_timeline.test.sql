@@ -64,7 +64,7 @@ begin
 end;
 $$;
 
-select plan(122);
+select plan(134);
 
 do $$
 declare
@@ -1362,6 +1362,158 @@ select throws_ok(
   '23505',
   NULL::text,
   'a second reminder for the same subscription, kind, and day is rejected'
+);
+
+
+-- Added by the CI coverage pass: assign_auth_user_id behaviour and soft-delete updates.
+reset role;
+do $$
+begin
+  perform set_config(
+    'request.jwt.claims',
+    json_build_object('sub', current_setting('tests.user_b'), 'role', 'authenticated')::text,
+    true
+  );
+  perform set_config('request.jwt.claim.sub', current_setting('tests.user_b'), true);
+end $$;
+set local role authenticated;
+
+-- assign_auth_user_id on journal_entries and push_subscriptions.
+select lives_ok(
+  $$
+    insert into public.journal_entries (id, body, entry_day, tz, user_id)
+    values ('e2e2e2e2-e2e2-42e2-82e2-e2e2e2e2e201', 'B journal', current_setting('tests.today')::date, 'Asia/Singapore', current_setting('tests.user_a')::uuid)
+  $$,
+  'user B can insert journal entry while submitting user A user_id'
+);
+
+select is(
+  (select user_id::text from public.journal_entries where id = 'e2e2e2e2-e2e2-42e2-82e2-e2e2e2e2e201'),
+  current_setting('tests.user_b'),
+  'journal entry insert stores auth.uid() (user B), not the submitted user A'
+);
+select lives_ok(
+  $$
+    do $body$
+    declare
+      affected integer;
+    begin
+      update public.journal_entries
+      set user_id = current_setting('tests.user_a')::uuid,
+          body = 'B journal edited'
+      where id = 'e2e2e2e2-e2e2-42e2-82e2-e2e2e2e2e201';
+      get diagnostics affected = row_count;
+      if affected is distinct from 1 then
+        raise exception 'updated % rows, expected 1', affected;
+      end if;
+    end
+    $body$;
+  $$,
+  'user B can update their own journal entry while submitting user A user_id'
+);
+
+select is(
+  (select user_id::text from public.journal_entries where id = 'e2e2e2e2-e2e2-42e2-82e2-e2e2e2e2e201'),
+  current_setting('tests.user_b'),
+  'journal entry update keeps the original user_id (user B)'
+);
+select lives_ok(
+  $$
+    insert into public.push_subscriptions (id, endpoint, p256dh, auth, tz, user_id)
+    values ('f2f2f2f2-f2f2-42f2-82f2-f2f2f2f2f201', 'https://push.example.test/b201', 'kb201', 'sb201', 'Asia/Singapore', current_setting('tests.user_a')::uuid)
+  $$,
+  'user B can insert push subscription while submitting user A user_id'
+);
+
+select is(
+  (select user_id::text from public.push_subscriptions where id = 'f2f2f2f2-f2f2-42f2-82f2-f2f2f2f2f201'),
+  current_setting('tests.user_b'),
+  'push subscription insert stores auth.uid() (user B), not the submitted user A'
+);
+select lives_ok(
+  $$
+    do $body$
+    declare
+      affected integer;
+    begin
+      update public.push_subscriptions
+      set user_id = current_setting('tests.user_a')::uuid,
+          training_enabled = true
+      where id = 'f2f2f2f2-f2f2-42f2-82f2-f2f2f2f2f201';
+      get diagnostics affected = row_count;
+      if affected is distinct from 1 then
+        raise exception 'updated % rows, expected 1', affected;
+      end if;
+    end
+    $body$;
+  $$,
+  'user B can update their own push subscription while submitting user A user_id'
+);
+
+select is(
+  (select user_id::text from public.push_subscriptions where id = 'f2f2f2f2-f2f2-42f2-82f2-f2f2f2f2f201'),
+  current_setting('tests.user_b'),
+  'push subscription update keeps the original user_id (user B)'
+);
+
+-- Soft delete: updating an already soft-deleted row fails with record deleted.
+select lives_ok(
+  $$
+    do $body$
+    declare
+      affected integer;
+    begin
+      update public.journal_entries
+      set deleted_at = now()
+      where id = 'e2e2e2e2-e2e2-42e2-82e2-e2e2e2e2e201';
+      get diagnostics affected = row_count;
+      if affected is distinct from 1 then
+        raise exception 'updated % rows, expected 1', affected;
+      end if;
+    end
+    $body$;
+  $$,
+  'user B can soft-delete their own journal entry'
+);
+
+select throws_ok(
+  $$
+    update public.journal_entries
+    set body = 'B journal again'
+    where id = 'e2e2e2e2-e2e2-42e2-82e2-e2e2e2e2e201'
+  $$,
+  'P0001',
+  'record deleted',
+  'updating a soft-deleted journal entry raises record deleted'
+);
+select lives_ok(
+  $$
+    do $body$
+    declare
+      affected integer;
+    begin
+      update public.push_subscriptions
+      set deleted_at = now()
+      where id = 'f2f2f2f2-f2f2-42f2-82f2-f2f2f2f2f201';
+      get diagnostics affected = row_count;
+      if affected is distinct from 1 then
+        raise exception 'updated % rows, expected 1', affected;
+      end if;
+    end
+    $body$;
+  $$,
+  'user B can soft-delete their own push subscription'
+);
+
+select throws_ok(
+  $$
+    update public.push_subscriptions
+    set training_enabled = false
+    where id = 'f2f2f2f2-f2f2-42f2-82f2-f2f2f2f2f201'
+  $$,
+  'P0001',
+  'record deleted',
+  'updating a soft-deleted push subscription raises record deleted'
 );
 
 select * from finish();

@@ -64,7 +64,7 @@ begin
 end;
 $$;
 
-select plan(45);
+select plan(49);
 
 do $$
 declare
@@ -238,6 +238,85 @@ select is(
   (select count(*) from public.study_records where id = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1'),
   0::bigint,
   'user A cannot see the study record after the ignored user_id change'
+);
+
+-- Cross-user writes: user A must not change user B's live study record.
+select lives_ok(
+  $$
+    do $body$
+    declare
+      affected integer;
+    begin
+      update public.study_records
+      set duration_minutes = 99,
+          topic = '被别人改过'
+      where id = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1';
+      get diagnostics affected = row_count;
+      if affected is distinct from 0 then
+        raise exception 'updated % rows, expected 0', affected;
+      end if;
+    end
+    $body$;
+  $$,
+  'user A cannot update user B study record'
+);
+
+reset role;
+
+select ok(
+  (
+    select duration_minutes = 30
+      and topic = 'AI Infra'
+      and user_id::text = current_setting('tests.user_b')
+      and deleted_at is null
+    from public.study_records
+    where id = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1'
+  ),
+  'user B study record is unchanged after user A update'
+);
+
+do $$
+begin
+  perform set_config(
+    'request.jwt.claims',
+    json_build_object('sub', current_setting('tests.user_a'), 'role', 'authenticated')::text,
+    true
+  );
+  perform set_config('request.jwt.claim.sub', current_setting('tests.user_a'), true);
+end $$;
+set local role authenticated;
+
+select lives_ok(
+  $$
+    do $body$
+    declare
+      affected integer;
+    begin
+      update public.study_records
+      set deleted_at = now()
+      where id = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1';
+      get diagnostics affected = row_count;
+      if affected is distinct from 0 then
+        raise exception 'updated % rows, expected 0', affected;
+      end if;
+    end
+    $body$;
+  $$,
+  'user A cannot soft-delete user B study record'
+);
+
+reset role;
+
+select ok(
+  (
+    select deleted_at is null
+      and duration_minutes = 30
+      and topic = 'AI Infra'
+      and user_id::text = current_setting('tests.user_b')
+    from public.study_records
+    where id = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1'
+  ),
+  'user B study record is still live and unchanged after user A soft delete'
 );
 
 reset role;
