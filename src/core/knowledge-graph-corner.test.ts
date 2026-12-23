@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 
 import {
   buildRetroThermalReceipt,
@@ -47,9 +47,53 @@ import {
   updateKnowledgeNodeProgress,
 } from './knowledge-graph-corner';
 
+const ARXIV_FIXTURE = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>http://arxiv.org/abs/1706.03762v1</id>
+    <title>Attention Is All You Need</title>
+    <summary>The dominant sequence transduction models are based on complex recurrent or convolutional neural networks.</summary>
+  </entry>
+</feed>`;
+
+const GITHUB_FIXTURE = {
+  items: [
+    {
+      id: 1,
+      full_name: 'vllm-project/vllm',
+      html_url: 'https://github.com/vllm-project/vllm',
+      description: 'A high-throughput and memory-efficient inference engine',
+      stargazers_count: 100,
+      forks_count: 10,
+      language: 'Python',
+    },
+  ],
+};
+
 describe('Study Corner Hardcover Book Reader, In-App Research Browser, 17 Chapters & Smart News Digest Filter', () => {
+  // The search calls export.arxiv.org and api.github.com. Answer them with fixed fixtures so this test never
+  // depends on the network; any other URL is refused.
+  const fetchMock = jest.fn(async (input: unknown) => {
+    const url = String(input);
+    if (url.startsWith('https://export.arxiv.org/api/query')) {
+      return new Response(ARXIV_FIXTURE, { status: 200, headers: { 'content-type': 'application/atom+xml' } });
+    }
+    if (url.startsWith('https://api.github.com/search/repositories')) {
+      return new Response(JSON.stringify(GITHUB_FIXTURE), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    throw new Error('unexpected network request in test: ' + url);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('supports in-app browser omnibox resolution, local book + news search, and direct search execution', async () => {
     const state = buildDefaultKnowledgeState();
+    jest.spyOn(globalThis, 'fetch').mockImplementation(fetchMock as unknown as typeof fetch);
 
     // Omnibox resolves direct domain or https URL vs search query
     const urlRes = resolveBrowserOmniboxInput('https://zh.wikipedia.org/wiki/Transformer');
@@ -99,6 +143,11 @@ describe('Study Corner Hardcover Book Reader, In-App Research Browser, 17 Chapte
       state,
     });
     expect(googleExec.results.some((r) => r.sourceKind === 'google-web')).toBe(true);
+    // The live lookups went through the mock, not the network.
+    const fetchedUrls = fetchMock.mock.calls.map((call) => String(call[0]));
+    expect(fetchedUrls.some((url) => url.startsWith('https://export.arxiv.org/api/query'))).toBe(true);
+    expect(fetchedUrls.some((url) => url.startsWith('https://api.github.com/search/repositories'))).toBe(true);
+    expect(arxivExec.results.some((r) => r.id === 'arxiv-live-1706.03762v1')).toBe(true);
 
     // Structured Mind-Map deconstructor for any search result
     const mindMap = buildStructuredMindMapForResult(arxivExec.results[0]!);

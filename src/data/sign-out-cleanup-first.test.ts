@@ -503,3 +503,33 @@ describe('same page: A signs out, then B or A signs in', () => {
     });
   }
 });
+
+describe('G1: a Studio outbox write paused at await localStore() does not come back after the sign-out cleanup', () => {
+  for (const loaded of [true, false]) {
+    const chunk = loaded ? 'Studio loaded' : 'Studio not loaded';
+    test('writeStoredStudioOutbox held at localStore(), cleanup finishes, then released, ' + chunk, async () => {
+      useChunk(loaded);
+      const key = STUDIO_OUTBOX_PREFIX + ALPHA;
+      // Put a queue on the device first, so the cleanup has something to drop.
+      await writeStoredStudioOutbox(ALPHA, [], [{ kind: 'delete_tx', id: 'tx-before' }]);
+      expect((await stored(key)).store).toContain('tx-before');
+
+      mockGate.on = true;
+      const late = writeStoredStudioOutbox(ALPHA, [], [{ kind: 'delete_tx', id: 'tx-late' }]);
+      for (let i = 0; i < 20 && mockGate.waiting.length === 0; i += 1) await settle();
+      mockGate.on = false;
+      expect(mockGate.waiting.length).toBeGreaterThan(0);
+
+      await signOutAlpha();
+      expect(await stored(key)).toEqual({ ls: null, store: null });
+
+      release();
+      await late;
+      await settle();
+
+      expect((await stored(key)).store).toBeNull();
+      expect(await stored(key)).toEqual({ ls: null, store: null });
+      expect(postCleanupWrites).toEqual([]);
+    });
+  }
+});
