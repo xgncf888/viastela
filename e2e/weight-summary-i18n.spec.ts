@@ -43,7 +43,8 @@ test('English: the average card says 7-day average and keeps the heading style f
 
   await openTrend(page, 'en', 2);
   const insufficient = await headlineStyle(page, '7-day average', 'Not enough data');
-  expect(insufficient.fontSize).not.toBe(value.fontSize);
+  expect(value.fontSize).toBe('36px');
+  expect(insufficient.fontSize).toBe('17px');
 });
 
 test('Chinese: the average card says 7 日均重 and keeps the heading style for 数据不足', async ({ page }) => {
@@ -53,5 +54,6 @@ test('Chinese: the average card says 7 日均重 and keeps the heading style for
 
   await openTrend(page, 'zh', 2);
   const insufficient = await headlineStyle(page, '7 日均重', '数据不足');
-  expect(insufficient.fontSize).not.toBe(value.fontSize);
+  expect(value.fontSize).toBe('36px');
+  expect(insufficient.fontSize).toBe('17px');
 });
